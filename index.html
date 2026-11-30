@@ -149,10 +149,10 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mu
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch, increment } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch, increment, getDocFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== 설정 ===== */
-const VERSION = "v1.4";
+const VERSION = "v1.5";
 const SITE_TITLE = "회계 장부";
 const DEFAULT_CATS = {
   in:  ["교회 예산", "회비", "후원금", "참가비", "이자", "기타 수입"],
@@ -294,7 +294,7 @@ function renderLogin() {
 
 async function ensureUserDoc(u) {
   const r = doc(db, "users", u.uid);
-  if ((await getDoc(r)).exists()) return;
+  if ((await getDocFromServer(r)).exists()) return;
   const name = S.pendingName || u.displayName || (u.email || "").split("@")[0];
   const base = { name, email: u.email || "", createdAt: serverTimestamp() };
   const cfg = await getDoc(doc(db, "config", "app"));
@@ -315,8 +315,10 @@ onAuthStateChanged(auth, async u => {
   app.innerHTML = `<div class="center"><div class="spin"></div></div>`;
   let ensuring = false;
   S.unsubs.me = onSnapshot(doc(db, "users", u.uid), async s => {
-    if (!s.exists() && s.metadata.fromCache) return;
     if (!s.exists()) {
+      if (s.metadata.fromCache) {   // 기기에 남은 '삭제됨' 기록일 수 있으니 서버에 직접 확인
+        try { if ((await getDocFromServer(s.ref)).exists()) return; } catch { return; }
+      }
       if (ensuring) return; ensuring = true;
       try { await ensureUserDoc(u); } catch (e) { renderWaiting(); }
       S.pendingName = null; ensuring = false; return;
