@@ -55,6 +55,11 @@ service cloud.firestore {
       allow read: if isTreasurer() || resource == null || canBook(resource.data.get('bookId', 'main'));
       allow write: if isTreasurer();
     }
+    // 저장 용량 카운터
+    match /stats/{id} {
+      allow read: if approved();
+      allow write: if isTreasurer();
+    }
     // 영수증 사진 (기록 id와 같은 id)
     match /receipts/{id} {
       allow read: if isTreasurer()

@@ -114,6 +114,10 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mu
 .imgview{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;padding:16px;cursor:zoom-out}
 .imgview img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
 .filled{animation:fl 1.2s}
+.usage{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:9px;padding:4px 10px 4px 6px;font-size:12px;color:var(--muted);min-height:34px;white-space:nowrap}
+.usage.warn{color:var(--danger);border-color:#f3c4c0}
+.donut{display:block}
+@media(max-width:520px){.usage .ut{display:none}}
 .books{display:flex;gap:6px;overflow-x:auto;padding:0 0 8px;scrollbar-width:none}
 .books::-webkit-scrollbar{display:none}
 .bchip{flex:0 0 auto;display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);background:#fff;border-radius:20px;padding:7px 14px;font-size:14px}
@@ -145,10 +149,10 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mu
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch, increment } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== 설정 ===== */
-const VERSION = "v1.1";
+const VERSION = "v1.2";
 const SITE_TITLE = "회계 장부";
 const DEFAULT_CATS = {
   in:  ["교회 예산", "회비", "후원금", "참가비", "이자", "기타 수입"],
@@ -190,6 +194,12 @@ const bookOf = e => e.bookId || "main";
 const yrId = (y, b = S.book) => b === "main" ? String(y) : `${b}_${y}`;
 const canSee = id => amTreasurer() || (S.me?.books || []).includes(id);
 const visBooks = () => S.books.filter(b => canSee(b.id));
+const FREE_BYTES = 1024 ** 3;   // Firestore 무료 저장 1GB
+const ENTRY_BYTES = 600;        // 기록 1건 추정 크기(색인 포함)
+const fmtSize = b => b < 1048576 ? (b / 1024).toFixed(0) + "KB" : b < 1073741824 ? (b / 1048576).toFixed(1) + "MB" : (b / 1073741824).toFixed(2) + "GB";
+function bumpUsage(rbytes, receipts, entries) {   // 사용량 카운터 (실패해도 무시)
+  setDoc(doc(db, "stats", "usage"), { rbytes: increment(rbytes), receipts: increment(receipts), entries: increment(entries) }, { merge: true }).catch(() => {});
+}
 const bookName = () => (S.books.find(b => b.id === S.book) || {}).name || "기본 장부";
 const isKakao = /KAKAOTALK/i.test(navigator.userAgent);
 const amAdmin = () => S.me?.role === "admin";
@@ -308,7 +318,7 @@ onAuthStateChanged(auth, async u => {
     else if (prevBooks !== JSON.stringify(S.me.books || [])) fixBook();
   }, () => renderWaiting());
 });
-function unsubMain() { ["entries", "cfg", "yr", "pending", "books"].forEach(unsub); }
+function unsubMain() { ["entries", "cfg", "yr", "pending", "books", "usage"].forEach(unsub); }
 
 function renderWaiting() {
   const r = S.me?.role;
@@ -330,6 +340,7 @@ function renderMain() {
   <header><div class="hrow">
     <div class="title">${esc(SITE_TITLE)}${amAdmin() ? `<span class="hver">${VERSION}</span>` : ""}</div>
     <div class="hdr-r">
+      ${amAdmin() ? `<button class="usage" id="usageB" title="저장 용량"></button>` : ""}
       <div class="yearsel"><button id="yPrev">◀</button><b id="yLbl">${S.year}년</b><button id="yNext">▶</button></div>
       <button class="icon-btn" id="meBtn" title="내 정보"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></button>
     </div></div>
@@ -341,6 +352,14 @@ function renderMain() {
   document.getElementById("yPrev").onclick = () => setYear(S.year - 1);
   document.getElementById("yNext").onclick = () => setYear(S.year + 1);
   document.getElementById("meBtn").onclick = openMe;
+  if (amAdmin()) {
+    const ub = document.getElementById("usageB"); ub.onclick = openUsage; drawUsage();
+    unsub("usage");
+    S.unsubs.usage = onSnapshot(doc(db, "stats", "usage"), s => {
+      S.usage = s.exists() ? s.data() : null; drawUsage();
+      if (!s.exists() && !s.metadata.fromCache && !S._autoCalc) { S._autoCalc = true; recalcUsage(true); }
+    }, () => { S.usage = null; drawUsage(); });
+  }
   document.getElementById("tabs").onclick = e => {
     const t = e.target.closest("[data-t]"); if (!t) return;
     S.tab = t.dataset.t;
@@ -394,6 +413,48 @@ function drawBooks() {
   });
   const a = document.getElementById("bAdd"); if (a) a.onclick = () => editBook(null);
   document.title = S.books.length > 1 ? `${bookName()} · ${SITE_TITLE}` : SITE_TITLE;
+}
+/* ===== 저장 용량 (관리자) ===== */
+const usedBytes = () => S.usage ? Math.max(0, (S.usage.rbytes || 0)) + Math.max(0, (S.usage.entries || 0)) * ENTRY_BYTES : 0;
+function donutSVG(pct, size = 22, sw = 4) {
+  const r = (size - sw) / 2, c = 2 * Math.PI * r, p = Math.min(100, Math.max(pct, pct > 0 ? 1 : 0));
+  const col = pct >= 80 ? "var(--danger)" : pct >= 50 ? "var(--warn)" : "var(--pri)";
+  return `<svg class="donut" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="#e8ebf0" stroke-width="${sw}"/>
+    <circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${c * p / 100} ${c}" transform="rotate(-90 ${size/2} ${size/2})"/></svg>`;
+}
+function drawUsage() {
+  const b = document.getElementById("usageB"); if (!b) return;
+  if (!S.usage) { b.innerHTML = `${donutSVG(0)}<span class="ut">용량 계산 중…</span>`; return; }
+  const u = usedBytes(), pct = u / FREE_BYTES * 100;
+  b.classList.toggle("warn", pct >= 80);
+  b.innerHTML = `${donutSVG(pct)}<span class="ut">${fmtSize(u)} / 1GB · </span>${pct < 1 && u > 0 ? "<1" : Math.round(pct)}%`;
+}
+function openUsage() {
+  const u = usedBytes(), pct = u / FREE_BYTES * 100, us = S.usage || {};
+  const m = modal(`<h3>저장 용량</h3>
+    <div class="row" style="gap:16px">${donutSVG(pct, 96, 12)}<div>
+      <div style="font-size:22px;font-weight:700">${pct < 1 && u > 0 ? "<1" : pct.toFixed(1)}%</div>
+      <div class="meta">사용 ${fmtSize(u)} / 1GB<br>남은 용량 <b>${fmtSize(Math.max(0, FREE_BYTES - u))}</b></div></div></div>
+    <div class="twrap" style="margin:0"><table class="t">
+      <tr><th>항목</th><th>건수</th><th>용량</th></tr>
+      <tr><td>영수증 사진</td><td>${(us.receipts || 0).toLocaleString()}</td><td>${fmtSize(Math.max(0, us.rbytes || 0))}</td></tr>
+      <tr><td>장부 기록</td><td>${(us.entries || 0).toLocaleString()}</td><td>${fmtSize(Math.max(0, us.entries || 0) * ENTRY_BYTES)}</td></tr></table></div>
+    <div class="meta">Firestore 무료 요금제 기준입니다. 영수증 1장은 보통 100~300KB라 약 4,000장 이상 저장할 수 있습니다.${us.calcAt ? `<br>마지막 정밀 계산: ${new Date(tsMs(us.calcAt)).toLocaleString("ko-KR")}` : ""}</div>
+    <div class="err" id="uErr"></div>
+    <div class="row end"><button class="btn" id="uCalc">다시 계산</button><button class="btn primary" data-close>닫기</button></div>`);
+  m.querySelector("#uCalc").onclick = async () => {
+    const bt = m.querySelector("#uCalc"); bt.disabled = true; bt.textContent = "계산 중…";
+    const ok = await recalcUsage(); if (ok) { m.remove(); openUsage(); } else { bt.disabled = false; bt.textContent = "다시 계산"; m.querySelector("#uErr").textContent = "계산 실패 (규칙 게시 필요)"; }
+  };
+}
+async function recalcUsage(silent) {   // 영수증·기록 전체를 읽어 정확히 다시 셈
+  try {
+    const [rs, ls] = await Promise.all([getDocs(collection(db, "receipts")), getDocs(collection(db, "ledger"))]);
+    let rb = 0; rs.forEach(d => rb += (d.data().data || "").length + 200);
+    await setDoc(doc(db, "stats", "usage"), { rbytes: rb, receipts: rs.size, entries: ls.size, calcAt: serverTimestamp() });
+    if (!silent) toast("용량을 다시 계산했습니다.");
+    return true;
+  } catch (e) { console.warn(e); return false; }
 }
 function switchBook(id) {
   S.book = id; S.fMonth = "all"; S.fCat = "all"; S.search = ""; S.selMode = false; S.sel.clear();
@@ -563,6 +624,8 @@ function drawSelBar(rows) {
         picked.slice(i, i + 200).forEach(e => { b.delete(doc(db, "ledger", e.id)); if (e.hasReceipt) b.delete(doc(db, "receipts", e.id)); });
         await b.commit();
       }
+      const wr = picked.filter(e => e.hasReceipt);
+      bumpUsage(-wr.reduce((a, e) => a + (e.rsize || 0), 0), -wr.length, -picked.length);
       toast(`${picked.length}건 삭제했습니다.`); S.selMode = false; S.sel.clear(); draw();
     } catch (er) { toast(errMsg(er), 4000); }
   };
@@ -833,7 +896,8 @@ function openEntry(e) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return $("#eErr").textContent = "날짜를 입력하세요.";
     if (amount <= 0) return $("#eErr").textContent = "금액을 입력하세요.";
     const data = { type, date, year: +date.slice(0, 4), category: $("#eC").value, desc: $("#eT").value.trim(), amount, method: $("#eMth").value, memo: $("#eMemo").value.trim(),
-      hasReceipt: rc.changed ? !!rc.data : !!e.hasReceipt, rhash: rc.changed ? (rc.data ? rc.hash : "") : (e.rhash || "") };
+      hasReceipt: rc.changed ? !!rc.data : !!e.hasReceipt, rhash: rc.changed ? (rc.data ? rc.hash : "") : (e.rhash || ""),
+      rsize: rc.changed ? (rc.data ? rc.data.length : 0) : (e.rsize || 0) };
     const sd = sameDateAmt(date, amount, e.id);
     if (sd && !await confirmBox(`⚠ 같은 날짜·금액 기록이 이미 있습니다.<br><b>${sd.date} ${esc(sd.desc || sd.category)} ${won(sd.amount)}원</b><br>중복이 아니면 저장하세요.`, "그래도 저장")) return;
     $("#eSave").disabled = true;
@@ -843,6 +907,8 @@ function openEntry(e) {
       if (rc.changed && !rc.data && !isNew && e.hasReceipt) await deleteDoc(doc(db, "receipts", r.id));
       if (isNew) await setDoc(r, { ...data, bookId: S.book, createdBy: S.user.uid, createdByName: S.me.name, createdAt: serverTimestamp() });
       else await updateDoc(r, { ...data, updatedBy: S.user.uid, updatedByName: S.me.name, updatedAt: serverTimestamp() });
+      const hadR = !isNew && !!e.hasReceipt, oldSz = hadR ? (e.rsize || 0) : 0;
+      if (rc.changed || isNew) bumpUsage(rc.changed ? data.rsize - oldSz : 0, rc.changed ? (!!rc.data - hadR) : 0, isNew ? 1 : 0);
       document.removeEventListener("paste", onPaste); m.remove();
       toast(data.year !== S.year ? `${data.year}년 장부에 저장했습니다.` : "저장했습니다.");
     } catch (er) { $("#eSave").disabled = false; $("#eErr").textContent = errMsg(er); }
@@ -853,6 +919,7 @@ function openEntry(e) {
     try {
       await deleteDoc(doc(db, "ledger", e.id));
       if (e.hasReceipt) deleteDoc(doc(db, "receipts", e.id)).catch(() => {});
+      bumpUsage(e.hasReceipt ? -(e.rsize || 0) : 0, e.hasReceipt ? -1 : 0, -1);
       document.removeEventListener("paste", onPaste); m.remove(); toast("삭제했습니다.");
     } catch (er) { toast(errMsg(er), 4000); }
   };
@@ -972,8 +1039,9 @@ function openBulk(initFiles) {
       try {
         const r = doc(collection(db, "ledger")), f = o.f, year = +f.date.slice(0, 4);
         await setDoc(doc(db, "receipts", r.id), { data: o.data, bookId: S.book, year, updatedBy: S.user.uid, updatedAt: serverTimestamp() });
-        await setDoc(r, { type: f.type, date: f.date, year, category: f.category, desc: f.desc.trim(), amount: f.amount, method: f.method, memo: "", hasReceipt: true, rhash: o.hash || "", bookId: S.book,
+        await setDoc(r, { type: f.type, date: f.date, year, category: f.category, desc: f.desc.trim(), amount: f.amount, method: f.method, memo: "", hasReceipt: true, rhash: o.hash || "", rsize: o.data.length, bookId: S.book,
           createdBy: S.user.uid, createdByName: S.me.name, createdAt: serverTimestamp() });
+        bumpUsage(o.data.length, 1, 1);
         o.saved = true; o.inc = false; o.st = "✓ 저장됨"; o.stCls = "ok"; ok++;
       } catch (er) { o.st = "저장 실패: " + errMsg(er); o.stCls = "bad"; fail++; }
       draw();
