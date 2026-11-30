@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>가정상담위 회계 장부</title>
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
+<link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--line:#e3e5e8;--text:#1d2026;--muted:#6b7280;--pri:#2f6fed;--danger:#e0453a;--ok:#1f9d55;--warn:#b7791f;--in:#2f6fed;--out:#e0453a;--r:12px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;font-size:15px}
+button{font:inherit;cursor:pointer}
+input,select,textarea{font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;width:100%;background:#fff}
+a{color:var(--pri);cursor:pointer;text-decoration:none}
+.hide{display:none!important}
+.muted{color:var(--muted)}.small{font-size:13px}
+.row{display:flex;gap:8px;align-items:center}.between{justify-content:space-between}.end{justify-content:flex-end}.wrap{flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 14px;white-space:nowrap}
+.btn.primary{background:var(--pri);border-color:var(--pri);color:#fff}
+.btn.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+.btn.sm{padding:6px 10px;font-size:13px;border-radius:8px}
+.btn:disabled{opacity:.5}
+.center{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.card{background:var(--card);border-radius:var(--r);padding:22px;box-shadow:0 2px 12px rgba(0,0,0,.06)}
+.login{width:100%;max-width:380px;display:flex;flex-direction:column;gap:10px}
+.login h1{margin:0;font-size:22px;text-align:center}.login>p{margin:0 0 6px;text-align:center}
+.google{display:flex;align-items:center;justify-content:center;gap:8px;padding:12px}
+.or{text-align:center;color:var(--muted);font-size:13px;margin:6px 0}
+.warn{background:#fff7e6;border:1px solid #f5d48a;color:#7a5a12;padding:10px;border-radius:10px;font-size:13px;line-height:1.5}
+.err{color:var(--danger);font-size:13px;min-height:18px}
+header{position:sticky;top:0;z-index:20;background:#fff;border-bottom:1px solid var(--line);padding:10px 14px 0;padding-top:max(10px,env(safe-area-inset-top))}
+.hrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-bottom:8px}
+.title{font-weight:700;font-size:17px;flex:1;min-width:0}
+.hver{font-size:11px;font-weight:400;color:var(--muted);margin-left:6px}
+.hdr-r{display:flex;gap:6px;align-items:center}
+.icon-btn{border:1px solid var(--line);background:#fff;border-radius:9px;padding:6px 10px;font-size:13px;white-space:nowrap;min-height:34px;display:inline-flex;align-items:center}
+.yearsel{display:flex;align-items:center;gap:4px}
+.yearsel b{font-size:16px;min-width:64px;text-align:center}
+.yearsel button{width:32px;height:32px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:0}
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{border:0;background:none;padding:10px 14px;border-bottom:3px solid transparent;color:var(--muted);white-space:nowrap}
+.tab.on{color:var(--text);border-color:var(--text);font-weight:700}
+main{max-width:1100px;margin:0 auto;padding:12px 16px 100px}
+.sum{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+.sum div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
+.sum .k{font-size:12px;color:var(--muted)}.sum .v{font-size:18px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums}
+.v.in{color:var(--in)}.v.out{color:var(--out)}
+@media(max-width:620px){.sum{grid-template-columns:repeat(2,1fr)}.sum .v{font-size:16px}}
+.toolbar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.toolbar select{width:auto;flex:0 0 auto;padding:8px 10px;font-size:14px}
+.toolbar input{flex:1;min-width:140px;padding:8px 10px;font-size:14px}
+.ledger{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.lrow{display:grid;grid-template-columns:84px 52px 1fr 110px 110px;gap:8px;align-items:center;padding:9px 12px;border-top:1px solid var(--line);font-size:14px}
+.lrow:first-child{border-top:0}
+.lrow.head{background:#f8f9fb;font-size:12px;color:var(--muted);font-weight:600}
+.lrow.click{cursor:pointer}.lrow.click:hover{background:#f8f9fb}
+.lrow .amt,.lrow .bal{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lrow .amt.in{color:var(--in)}.lrow .amt.out{color:var(--out)}
+.lrow .bal{color:var(--muted)}
+.lrow .d{color:var(--muted);font-size:13px;white-space:nowrap}
+.lrow .desc{min-width:0}.lrow .desc .c{font-size:12px;color:var(--muted)}
+.lrow .desc .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-size:11px;font-weight:700;padding:2px 6px;border-radius:6px;text-align:center}
+.tag.in{background:#eaf1ff;color:var(--in)}.tag.out{background:#fdeceb;color:var(--out)}
+.mhead{background:#f2f4f7;font-weight:700;font-size:13px;padding:7px 12px;border-top:1px solid var(--line)}
+.mhead:first-child{border-top:0}
+@media(max-width:620px){.lrow{grid-template-columns:44px 1fr 92px}.lrow .tg,.lrow .bal{display:none}.lrow.head .bal{display:none}}
+table.t{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:14px}
+table.t th,table.t td{padding:9px 10px;border-top:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+table.t th{background:#f8f9fb;font-size:12px;color:var(--muted);font-weight:600;border-top:0}
+table.t th:first-child,table.t td:first-child{text-align:left}
+table.t tr.tot td{font-weight:700;background:#fafbfc}
+.twrap{overflow-x:auto;margin-bottom:16px}
+.section-t{font-weight:700;margin:16px 0 8px}
+.chipbox{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px}
+.cchip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:#fff;border-radius:16px;padding:5px 6px 5px 12px;font-size:14px}
+.cchip button{border:0;background:none;color:var(--muted);font-size:15px;padding:0 4px}
+.panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{flex:1;border:0;background:#fff;padding:10px}
+.seg button.on.in{background:var(--in);color:#fff}.seg button.on.out{background:var(--out);color:#fff}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.empty{text-align:center;color:var(--muted);padding:50px 10px;line-height:1.7}
+.fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:15;background:var(--pri);color:#fff;border:0;border-radius:28px;padding:14px 20px;font-weight:700;box-shadow:0 4px 14px rgba(47,111,237,.4)}
+.modal-bg{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;padding:16px}
+.modal{background:#fff;border-radius:14px;padding:20px;width:100%;max-width:440px;max-height:88vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.modal h3{margin:0;font-size:17px}.modal p{margin:0;line-height:1.6}
+.toast{position:fixed;left:50%;top:20px;transform:translateX(-50%);z-index:80;background:#222;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;max-width:90vw}
+.item{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;gap:10px;align-items:center;justify-content:space-between}
+.list{display:flex;flex-direction:column;gap:8px}
+.role{font-size:12px;padding:2px 8px;border-radius:10px;margin-left:6px;font-weight:600;white-space:nowrap}
+.badge{margin-left:4px;background:var(--danger);color:#fff;border-radius:10px;font-size:11px;padding:1px 6px}
+.role.pending{background:#fff4e0;color:var(--warn)}.role.blocked{background:#fdeceb;color:var(--danger)}
+.role.admin{background:#e8f0ff;color:var(--pri)}.role.tr{background:#eef7f1;color:var(--ok)}.role.member{background:#f2f4f7;color:var(--muted)}
+.spin{width:28px;height:28px;border:3px solid #ddd;border-top-color:var(--pri);border-radius:50%;animation:sp 1s linear infinite;margin:0 auto}
+@keyframes sp{to{transform:rotate(360deg)}}
+.meta{font-size:12px;color:var(--muted);line-height:1.5}
+</style>
+</head>
+<body>
+<div id="app"><div class="center"><div class="spin"></div></div></div>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+/* ===== 설정 ===== */
+const VERSION = "v0.3";
+const SITE_TITLE = "가정상담위 회계 장부";
+const DEFAULT_CATS = {
+  in:  ["교회 예산", "회비", "후원금", "참가비", "이자", "기타 수입"],
+  out: ["행사비", "강사비", "식비·다과", "인쇄·자료", "선물·경조사", "교통비", "기타 지출"]
+};
+const METHODS = ["계좌이체", "현금", "카드", "기타"];
+const firebaseConfig = {
+  apiKey: "AIzaSyC0-DoZOQNDIA8K09p5MgzebtjXLmMC-bA",
+  authDomain: "committe-budget.firebaseapp.com",
+  projectId: "committe-budget",
+  storageBucket: "committe-budget.firebasestorage.app",
+  messagingSenderId: "623915452194",
+  appId: "1:623915452194:web:7724c07859ecf82540077b"
+};
+/* ================ */
+
+const app = document.getElementById("app");
+["gesturestart", "gesturechange", "gestureend"].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+if (firebaseConfig.apiKey.startsWith("YOUR")) {
+  app.innerHTML = `<div class="center"><div class="card"><b>Firebase 설정이 필요합니다.</b><p class="muted">index.html 안의 firebaseConfig 값을 넣어주세요.</p></div></div>`;
+  throw new Error("config");
+}
+const fb = initializeApp(firebaseConfig);
+const auth = getAuth(fb);
+let db;
+try { db = initializeFirestore(fb, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
+catch (e) { db = getFirestore(fb); }
+
+const thisYear = new Date().getFullYear();
+const S = { user:null, me:null, year:thisYear, entries:[], cats:DEFAULT_CATS, carry:0, carryMemo:"", tab:"book",
+  fMonth:"all", fType:"all", fCat:"all", search:"", unsubs:{}, pendingName:null, mainReady:false };
+try { const y = +localStorage.getItem("lg_year"); if (y > 2000) S.year = y; } catch {}
+const isKakao = /KAKAOTALK/i.test(navigator.userAgent);
+const amAdmin = () => S.me?.role === "admin";
+const amTreasurer = () => amAdmin() || (S.me?.role === "member" && S.me?.treasurer === true);
+
+/* ===== 유틸 ===== */
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const won = n => (Math.round(n || 0)).toLocaleString("ko-KR");
+const parseWon = s => Math.round(+String(s || "").replace(/[^\d.-]/g, "") || 0);
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+const tsMs = t => t?.toMillis ? t.toMillis() : (t ? new Date(t).getTime() : 0);
+const mdOf = d => { const [, m, dd] = d.split("-"); return `${+m}.${+dd}`; };
+function toast(msg, ms = 2200) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
+function unsub(k) { if (S.unsubs[k]) { S.unsubs[k](); delete S.unsubs[k]; } }
+function unsubAll() { Object.keys(S.unsubs).forEach(unsub); }
+function modal(html) {
+  const m = document.createElement("div"); m.className = "modal-bg";
+  m.innerHTML = `<div class="modal">${html}</div>`;
+  m.addEventListener("click", e => { if (e.target === m || e.target.closest("[data-close]")) m.remove(); });
+  document.body.appendChild(m); return m;
+}
+function confirmBox(msg, okText = "확인", danger = false) {
+  return new Promise(res => {
+    const m = modal(`<p>${msg}</p><div class="row end"><button class="btn" data-close>취소</button><button class="btn ${danger ? "danger" : "primary"}" id="okB">${okText}</button></div>`);
+    m.querySelector("#okB").onclick = () => { m.remove(); res(true); };
+    m.addEventListener("click", e => { if (e.target === m || e.target.closest("[data-close]")) res(false); });
+  });
+}
+const errMsg = e => e?.code === "permission-denied" ? "권한 없음(규칙 게시 필요)" : "실패: " + (e?.code || e?.message || e);
+const authErr = c => ({
+  "auth/invalid-email":"이메일 형식이 올바르지 않습니다.","auth/invalid-credential":"이메일 또는 비밀번호가 틀렸습니다.","auth/wrong-password":"비밀번호가 틀렸습니다.",
+  "auth/user-not-found":"가입되지 않은 이메일입니다.","auth/email-already-in-use":"이미 가입된 이메일입니다. 로그인해 주세요.","auth/weak-password":"비밀번호는 6자 이상이어야 합니다.",
+  "auth/too-many-requests":"시도가 너무 많습니다. 잠시 후 다시 해주세요.","auth/popup-closed-by-user":"로그인 창이 닫혔습니다.","auth/unauthorized-domain":"Firebase 승인 도메인에 이 주소를 추가해야 합니다."
+}[c] || "오류: " + c);
+
+/* ===== 로그인 ===== */
+function renderLogin() {
+  S.mainReady = false;
+  let signup = false;
+  app.innerHTML = `<div class="center"><div class="card login">
+    <h1>${esc(SITE_TITLE)}</h1><p class="muted small">승인된 회원만 이용할 수 있습니다</p>
+    ${isKakao ? `<div class="warn">카카오톡 안에서는 Google 로그인이 되지 않습니다.<br><a href="kakaotalk://web/openExternal?url=${encodeURIComponent(location.href)}">외부 브라우저로 열기 →</a></div>` : ""}
+    <button class="btn google" id="gBtn"><svg width="18" height="18" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Google 계정으로 로그인</button>
+    <div class="or">또는 이메일로</div>
+    <input id="eName" class="hide" placeholder="이름 (실명)">
+    <input id="eMail" type="email" placeholder="이메일" autocomplete="email">
+    <input id="ePw" type="password" placeholder="비밀번호 (6자 이상)" autocomplete="current-password">
+    <div class="err" id="lErr"></div>
+    <button class="btn primary" id="eBtn">로그인</button>
+    <div class="row between small"><a id="tgl">처음이신가요? 회원가입</a><a id="rst">비밀번호 찾기</a></div>
+  </div></div>`;
+  const $ = id => document.getElementById(id);
+  const err = m => $("lErr").textContent = m || "";
+  $("gBtn").onclick = async () => {
+    err();
+    try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+    catch (e) { if (e.code === "auth/popup-blocked") signInWithRedirect(auth, new GoogleAuthProvider()); else err(authErr(e.code)); }
+  };
+  $("tgl").onclick = () => {
+    signup = !signup;
+    $("eName").classList.toggle("hide", !signup);
+    $("eBtn").textContent = signup ? "회원가입" : "로그인";
+    $("tgl").textContent = signup ? "이미 계정이 있어요. 로그인" : "처음이신가요? 회원가입";
+    err();
+  };
+  $("rst").onclick = async () => {
+    const em = $("eMail").value.trim(); if (!em) return err("이메일을 먼저 입력하세요.");
+    try { await sendPasswordResetEmail(auth, em); toast("비밀번호 재설정 메일을 보냈습니다."); } catch (e) { err(authErr(e.code)); }
+  };
+  $("eBtn").onclick = async () => {
+    err();
+    const em = $("eMail").value.trim(), pw = $("ePw").value, nm = $("eName").value.trim();
+    if (!em || !pw) return err("이메일과 비밀번호를 입력하세요.");
+    try {
+      if (signup) {
+        if (!nm) return err("이름을 입력하세요.");
+        S.pendingName = nm;
+        const c = await createUserWithEmailAndPassword(auth, em, pw);
+        await updateProfile(c.user, { displayName: nm });
+      } else await signInWithEmailAndPassword(auth, em, pw);
+    } catch (e) { S.pendingName = null; err(authErr(e.code)); }
+  };
+  $("ePw").onkeydown = e => { if (e.key === "Enter") $("eBtn").click(); };
+}
+
+async function ensureUserDoc(u) {
+  const r = doc(db, "users", u.uid);
+  if ((await getDoc(r)).exists()) return;
+  const name = S.pendingName || u.displayName || (u.email || "").split("@")[0];
+  const base = { name, email: u.email || "", createdAt: serverTimestamp() };
+  const cfg = await getDoc(doc(db, "config", "app"));
+  if (!cfg.exists()) {   // 처음 가입한 사람 = 관리자
+    const b = writeBatch(db);
+    b.set(r, { ...base, role: "admin" });
+    b.set(doc(db, "config", "app"), { initializedBy: u.uid, createdAt: serverTimestamp() });
+    await b.commit();
+  } else await setDoc(r, { ...base, role: "pending" });
+}
+
+onAuthStateChanged(auth, async u => {
+  unsubAll(); S.user = u; S.me = null; S.mainReady = false;
+  if (!u) return renderLogin();
+  app.innerHTML = `<div class="center"><div class="spin"></div></div>`;
+  let ensuring = false;
+  S.unsubs.me = onSnapshot(doc(db, "users", u.uid), async s => {
+    if (!s.exists() && s.metadata.fromCache) return;
+    if (!s.exists()) {
+      if (ensuring) return; ensuring = true;
+      try { await ensureUserDoc(u); } catch (e) { renderWaiting(); }
+      S.pendingName = null; ensuring = false; return;
+    }
+    const prevRole = S.me?.role, prevTr = amTreasurer();
+    S.me = { id: s.id, ...s.data() };
+    if (!["member", "admin"].includes(S.me.role)) { S.mainReady = false; unsubMain(); return renderWaiting(); }
+    if (!S.mainReady || prevRole !== S.me.role || prevTr !== amTreasurer()) renderMain();
+  }, () => renderWaiting());
+});
+function unsubMain() { ["entries", "cfg", "yr", "pending"].forEach(unsub); }
+
+function renderWaiting() {
+  const r = S.me?.role;
+  const msg = !S.me ? "가입 정보가 없습니다." : r === "blocked" ? "이용이 제한된 계정입니다. 관리자에게 문의하세요."
+    : `<b>${esc(S.me.name)}</b>님, 가입 신청이 접수되었습니다.<br>관리자가 승인하면 이 화면이 자동으로 바뀝니다.`;
+  app.innerHTML = `<div class="center"><div class="card login" style="text-align:center"><h1>${esc(SITE_TITLE)}</h1><p style="line-height:1.7">${msg}</p>
+    <button class="btn" id="lo">로그아웃</button><div class="muted small">${esc(S.user?.email)}</div></div></div>`;
+  document.getElementById("lo").onclick = () => signOut(auth);
+}
+
+/* ===== 메인 ===== */
+function renderMain() {
+  S.mainReady = true;
+  const tabs = [["book", "장부"], ["month", "월별 요약"], ["cat", "계정별 요약"]];
+  if (amTreasurer()) tabs.push(["set", "설정"]);
+  if (amAdmin()) tabs.push(["members", "회원"]);
+  if (!tabs.some(t => t[0] === S.tab)) S.tab = "book";
+  app.innerHTML = `
+  <header><div class="hrow">
+    <div class="title">${esc(SITE_TITLE)}${amAdmin() ? `<span class="hver">${VERSION}</span>` : ""}</div>
+    <div class="hdr-r">
+      <div class="yearsel"><button id="yPrev">◀</button><b id="yLbl">${S.year}년</b><button id="yNext">▶</button></div>
+      <button class="icon-btn" id="meBtn" title="내 정보"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></button>
+    </div></div>
+    <div class="tabs" id="tabs">${tabs.map(([k, l]) => `<button class="tab ${S.tab === k ? "on" : ""}" data-t="${k}">${l}${k === "members" ? `<span class="badge hide" id="pBadge"></span>` : ""}</button>`).join("")}</div>
+  </header>
+  <main id="main"></main>
+  ${amTreasurer() ? `<button class="fab" id="addB">＋ 기록</button>` : ""}`;
+  document.getElementById("yPrev").onclick = () => setYear(S.year - 1);
+  document.getElementById("yNext").onclick = () => setYear(S.year + 1);
+  document.getElementById("meBtn").onclick = openMe;
+  document.getElementById("tabs").onclick = e => {
+    const t = e.target.closest("[data-t]"); if (!t) return;
+    S.tab = t.dataset.t;
+    document.querySelectorAll("#tabs .tab").forEach(b => b.classList.toggle("on", b.dataset.t === S.tab));
+    draw();
+  };
+  const ab = document.getElementById("addB"); if (ab) ab.onclick = () => openEntry();
+  unsub("cfg");
+  S.unsubs.cfg = onSnapshot(doc(db, "ledgerConfig", "main"), s => {
+    const c = s.exists() ? s.data().cats : null;
+    S.cats = { in: c?.in?.length ? c.in : DEFAULT_CATS.in, out: c?.out?.length ? c.out : DEFAULT_CATS.out };
+    draw();
+  }, () => {});
+  if (amAdmin()) {
+    unsub("pending");
+    S.unsubs.pending = onSnapshot(query(collection(db, "users"), where("role", "==", "pending")), s => {
+      const b = document.getElementById("pBadge"); if (b) { b.textContent = s.size; b.classList.toggle("hide", !s.size); }
+      if (S.tab === "members") draw();
+    }, () => {});
+  }
+  listenYear();
+}
+function setYear(y) {
+  S.year = y; S.fMonth = "all"; S.fCat = "all";
+  try { localStorage.setItem("lg_year", y); } catch {}
+  document.getElementById("yLbl").textContent = y + "년";
+  listenYear();
+}
+function listenYear() {
+  unsub("entries"); unsub("yr");
+  S.entries = []; S.carry = 0; S.carryMemo = ""; S.loaded = false;
+  draw();
+  const y = S.year;
+  S.unsubs.yr = onSnapshot(doc(db, "ledgerYears", String(y)), s => {
+    if (y !== S.year) return;
+    S.carry = s.exists() ? (s.data().carry || 0) : 0; S.carryMemo = s.exists() ? (s.data().memo || "") : ""; draw();
+  }, () => {});
+  S.unsubs.entries = onSnapshot(query(collection(db, "ledger"), where("year", "==", y)), s => {
+    if (y !== S.year) return;
+    S.entries = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    S.loaded = true; draw();
+  }, e => { S.loaded = true; S.loadErr = errMsg(e); draw(); });
+}
+
+/* 날짜순 정렬 + 누적 잔액 */
+function computed() {
+  const list = [...S.entries].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : tsMs(a.createdAt) - tsMs(b.createdAt));
+  let bal = S.carry, tin = 0, tout = 0;
+  list.forEach(e => { if (e.type === "in") { bal += e.amount; tin += e.amount; } else { bal -= e.amount; tout += e.amount; } e._bal = bal; });
+  return { list, tin, tout, bal };
+}
+
+function draw() {
+  const main = document.getElementById("main"); if (!main) return;
+  const c = computed();
+  const sumHTML = `<div class="sum">
+    <div><div class="k">전년도 이월</div><div class="v">${won(S.carry)}</div></div>
+    <div><div class="k">수입 합계</div><div class="v in">${won(c.tin)}</div></div>
+    <div><div class="k">지출 합계</div><div class="v out">${won(c.tout)}</div></div>
+    <div><div class="k">현재 잔액</div><div class="v">${won(c.bal)}</div></div></div>`;
+  if (S.tab === "book") return drawBook(main, c, sumHTML);
+  if (S.tab === "month") return drawMonth(main, c, sumHTML);
+  if (S.tab === "cat") return drawCat(main, c, sumHTML);
+  if (S.tab === "set") return drawSet(main);
+  if (S.tab === "members") return drawMembers(main);
+}
+
+/* ----- 장부 ----- */
+function drawBook(main, c, sumHTML) {
+  const allCats = [...new Set([...S.cats.in, ...S.cats.out, ...S.entries.map(e => e.category)])].filter(Boolean);
+  const q = S.search.trim().toLowerCase();
+  const rows = c.list.filter(e =>
+    (S.fMonth === "all" || +e.date.slice(5, 7) === +S.fMonth) &&
+    (S.fType === "all" || e.type === S.fType) &&
+    (S.fCat === "all" || e.category === S.fCat) &&
+    (!q || [e.desc, e.memo, e.category, e.method].join(" ").toLowerCase().includes(q)));
+  const filtered = S.fMonth !== "all" || S.fType !== "all" || S.fCat !== "all" || q;
+  let fin = 0, fout = 0; rows.forEach(e => e.type === "in" ? fin += e.amount : fout += e.amount);
+  let body = "", lastM = null;
+  rows.forEach(e => {
+    const m = +e.date.slice(5, 7);
+    if (m !== lastM) { body += `<div class="mhead">${m}월</div>`; lastM = m; }
+    body += `<div class="lrow ${amTreasurer() ? "click" : ""}" data-id="${e.id}">
+      <div class="d">${mdOf(e.date)}</div>
+      <div class="tg"><span class="tag ${e.type}">${e.type === "in" ? "수입" : "지출"}</span></div>
+      <div class="desc"><div class="t">${esc(e.desc || e.category)}</div><div class="c">${esc(e.category)}${e.method ? " · " + esc(e.method) : ""}${e.memo ? " · " + esc(e.memo) : ""}</div></div>
+      <div class="amt ${e.type}">${e.type === "in" ? "+" : "−"}${won(e.amount)}</div>
+      <div class="bal">${won(e._bal)}</div></div>`;
+  });
+  main.innerHTML = sumHTML + `
+    <div class="toolbar">
+      <select id="fM"><option value="all">전체 월</option>${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${+S.fMonth === i + 1 ? "selected" : ""}>${i + 1}월</option>`).join("")}</select>
+      <select id="fT"><option value="all">수입·지출</option><option value="in" ${S.fType === "in" ? "selected" : ""}>수입</option><option value="out" ${S.fType === "out" ? "selected" : ""}>지출</option></select>
+      <select id="fC"><option value="all">전체 계정</option>${allCats.map(k => `<option ${S.fCat === k ? "selected" : ""}>${esc(k)}</option>`).join("")}</select>
+      <input id="fQ" placeholder="내용 검색" value="${esc(S.search)}">
+      <button class="btn sm" id="csvB">엑셀(CSV)</button>
+    </div>
+    ${filtered ? `<div class="meta" style="margin:0 2px 8px">검색 결과 ${rows.length}건 · 수입 ${won(fin)} · 지출 ${won(fout)}</div>` : ""}
+    ${S.loadErr ? `<div class="warn">${esc(S.loadErr)}</div>` : !S.loaded ? `<div class="empty"><div class="spin"></div></div>`
+      : rows.length ? `<div class="ledger"><div class="lrow head"><div>날짜</div><div class="tg">구분</div><div>내용</div><div class="amt">금액</div><div class="bal">잔액</div></div>${body}</div>`
+      : `<div class="empty">${filtered ? "조건에 맞는 기록이 없습니다." : `${S.year}년 기록이 없습니다.${amTreasurer() ? "<br>오른쪽 아래 ＋ 기록으로 추가하세요." : ""}`}</div>`}`;
+  const $ = id => document.getElementById(id);
+  $("fM").onchange = e => { S.fMonth = e.target.value; draw(); };
+  $("fT").onchange = e => { S.fType = e.target.value; draw(); };
+  $("fC").onchange = e => { S.fCat = e.target.value; draw(); };
+  $("fQ").oninput = e => { S.search = e.target.value; clearTimeout(S._qt); S._qt = setTimeout(() => { draw(); const i = $("fQ"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
+  $("csvB").onclick = () => exportCSV(rows);
+  if (amTreasurer()) main.querySelectorAll(".lrow.click").forEach(r => r.onclick = () => openEntry(S.entries.find(x => x.id === r.dataset.id)));
+}
+
+/* ----- 월별 요약 ----- */
+function drawMonth(main, c, sumHTML) {
+  const ms = Array.from({ length: 12 }, () => ({ in: 0, out: 0 }));
+  c.list.forEach(e => ms[+e.date.slice(5, 7) - 1][e.type] += e.amount);
+  let bal = S.carry;
+  const rows = ms.map((m, i) => { bal += m.in - m.out; return `<tr><td>${i + 1}월</td><td style="color:var(--in)">${won(m.in)}</td><td style="color:var(--out)">${won(m.out)}</td><td>${won(m.in - m.out)}</td><td>${won(bal)}</td></tr>`; }).join("");
+  main.innerHTML = sumHTML + `<div class="twrap"><table class="t"><tr><th>월</th><th>수입</th><th>지출</th><th>차액</th><th>월말 잔액</th></tr>
+    <tr><td class="muted">전년도 이월</td><td></td><td></td><td></td><td>${won(S.carry)}</td></tr>${rows}
+    <tr class="tot"><td>합계</td><td>${won(c.tin)}</td><td>${won(c.tout)}</td><td>${won(c.tin - c.tout)}</td><td>${won(c.bal)}</td></tr></table></div>`;
+}
+
+/* ----- 계정별 요약 ----- */
+function drawCat(main, c, sumHTML) {
+  const block = (type, label, total) => {
+    const m = new Map(); S.cats[type].forEach(k => m.set(k, { sum: 0, n: 0 }));
+    c.list.filter(e => e.type === type).forEach(e => { const k = e.category || "(미지정)"; if (!m.has(k)) m.set(k, { sum: 0, n: 0 }); const o = m.get(k); o.sum += e.amount; o.n++; });
+    const rows = [...m].map(([k, o]) => `<tr><td>${esc(k)}</td><td>${o.n}</td><td>${won(o.sum)}</td><td>${total ? (o.sum / total * 100).toFixed(1) : "0.0"}%</td></tr>`).join("");
+    return `<div class="section-t">${label}</div><div class="twrap"><table class="t"><tr><th>계정</th><th>건수</th><th>금액</th><th>비율</th></tr>${rows}<tr class="tot"><td>합계</td><td></td><td>${won(total)}</td><td>100%</td></tr></table></div>`;
+  };
+  main.innerHTML = sumHTML + block("in", "수입", c.tin) + block("out", "지출", c.tout);
+}
+
+/* ----- 설정 (회계 담당) ----- */
+function drawSet(main) {
+  const chips = type => S.cats[type].map((k, i) => `<span class="cchip">${esc(k)}<button data-del="${type}:${i}" title="삭제">×</button></span>`).join("");
+  main.innerHTML = `
+    <div class="panel"><b>${S.year}년 전년도 이월금</b>
+      <div class="meta" style="margin:4px 0 8px">${S.year - 1}년 말 잔액을 이 해의 시작 잔액으로 씁니다.</div>
+      <div class="row"><input id="carryIn" inputmode="numeric" value="${won(S.carry)}"><button class="btn primary" id="carryB">저장</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="carryAuto">${S.year - 1}년 잔액 불러오기</button></div>
+    </div>
+    <div class="panel"><b>수입 계정</b><div class="chipbox">${chips("in")}</div>
+      <div class="row"><input id="ciIn" placeholder="새 수입 계정"><button class="btn" id="ciB">추가</button></div></div>
+    <div class="panel"><b>지출 계정</b><div class="chipbox">${chips("out")}</div>
+      <div class="row"><input id="coIn" placeholder="새 지출 계정"><button class="btn" id="coB">추가</button></div>
+      <div class="meta" style="margin-top:8px">계정을 지워도 이미 적은 기록의 계정 이름은 그대로 남습니다.</div></div>`;
+  const $ = id => document.getElementById(id);
+  const fmt = e => { const v = parseWon(e.target.value); e.target.value = v ? won(v) : ""; };
+  $("carryIn").oninput = fmt;
+  $("carryB").onclick = () => saveCarry(parseWon($("carryIn").value));
+  $("carryAuto").onclick = async () => {
+    try {
+      const py = S.year - 1;
+      const [ys, es] = await Promise.all([getDoc(doc(db, "ledgerYears", String(py))), getDocs(query(collection(db, "ledger"), where("year", "==", py)))]);
+      let b = ys.exists() ? (ys.data().carry || 0) : 0;
+      es.forEach(d => { const e = d.data(); b += e.type === "in" ? e.amount : -e.amount; });
+      if (await confirmBox(`${py}년 말 잔액 <b>${won(b)}원</b>을 ${S.year}년 이월금으로 저장할까요?`, "저장")) saveCarry(b);
+    } catch (e) { toast(errMsg(e), 4000); }
+  };
+  const saveCats = async cats => { try { await setDoc(doc(db, "ledgerConfig", "main"), { cats, updatedAt: serverTimestamp(), updatedBy: S.me.name }, { merge: true }); } catch (e) { toast(errMsg(e), 4000); } };
+  const add = (type, inp) => { const v = $(inp).value.trim(); if (!v) return; if (S.cats[type].includes(v)) return toast("이미 있는 계정입니다."); saveCats({ ...S.cats, [type]: [...S.cats[type], v] }); };
+  $("ciB").onclick = () => add("in", "ciIn");
+  $("coB").onclick = () => add("out", "coIn");
+  $("ciIn").onkeydown = e => { if (e.key === "Enter") $("ciB").click(); };
+  $("coIn").onkeydown = e => { if (e.key === "Enter") $("coB").click(); };
+  main.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    const [type, i] = b.dataset.del.split(":"); const k = S.cats[type][+i];
+    if (!await confirmBox(`'${esc(k)}' 계정을 목록에서 뺄까요?`, "빼기", true)) return;
+    saveCats({ ...S.cats, [type]: S.cats[type].filter((_, j) => j !== +i) });
+  });
+}
+async function saveCarry(v) {
+  try { await setDoc(doc(db, "ledgerYears", String(S.year)), { carry: v, updatedAt: serverTimestamp(), updatedBy: S.me.name }, { merge: true }); toast("이월금을 저장했습니다."); }
+  catch (e) { toast(errMsg(e), 4000); }
+}
+
+/* ----- 회원 관리 (관리자) ----- */
+async function drawMembers(main) {
+  main.innerHTML = `<div class="meta" style="margin-bottom:8px">승인된 회원은 장부를 볼 수 있고, <b>회계 담당</b>은 기록·수정·삭제까지 할 수 있습니다.</div><div class="list" id="mList"><div class="spin"></div></div>`;
+  try {
+    const s = await getDocs(collection(db, "users"));
+    const ord = { pending: 0, admin: 1, member: 2, blocked: 3 };
+    const us = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (ord[a.role] ?? 9) - (ord[b.role] ?? 9) || (b.treasurer === true) - (a.treasurer === true) || (a.name || "").localeCompare(b.name || "", "ko"));
+    const el = document.getElementById("mList"); if (!el) return;
+    const badge = u => u.role === "admin" ? `<span class="role admin">관리자</span>` : u.role === "pending" ? `<span class="role pending">승인 대기</span>`
+      : u.role === "blocked" ? `<span class="role blocked">차단</span>` : u.treasurer ? `<span class="role tr">회계 담당</span>` : `<span class="role member">열람</span>`;
+    const btns = u => u.role === "admin" ? "" : u.role === "pending"
+      ? `<button class="btn sm primary" data-a="ok" data-u="${u.id}">승인</button><button class="btn sm" data-a="no" data-u="${u.id}">거절</button>`
+      : u.role === "blocked" ? `<button class="btn sm" data-a="ok" data-u="${u.id}">차단 해제</button><button class="btn sm danger" data-a="del" data-u="${u.id}">삭제</button>`
+      : `<button class="btn sm ${u.treasurer ? "" : "primary"}" data-a="${u.treasurer ? "trOff" : "trOn"}" data-u="${u.id}">${u.treasurer ? "회계 담당 해제" : "회계 담당 지정"}</button><button class="btn sm" data-a="no" data-u="${u.id}">차단</button>`;
+    el.innerHTML = us.map(u => `<div class="item"><div style="min-width:0"><b>${esc(u.name)}</b>${badge(u)}<div class="meta">${esc(u.email)}</div></div><div class="row wrap end">${btns(u)}</div></div>`).join("");
+    el.querySelectorAll("[data-a]").forEach(b => b.onclick = async () => {
+      const id = b.dataset.u, a = b.dataset.a, u = us.find(x => x.id === id);
+      try {
+        if (a === "ok") await updateDoc(doc(db, "users", id), { role: "member" });
+        else if (a === "no") await updateDoc(doc(db, "users", id), { role: "blocked", treasurer: false });
+        else if (a === "trOn") await updateDoc(doc(db, "users", id), { treasurer: true });
+        else if (a === "trOff") await updateDoc(doc(db, "users", id), { treasurer: false });
+        else if (a === "del") { if (!await confirmBox(`${esc(u.name)} 회원을 삭제할까요?`, "삭제", true)) return; await deleteDoc(doc(db, "users", id)); }
+        drawMembers(main);
+      } catch (e) { toast(errMsg(e), 4000); }
+    });
+  } catch (e) { const el = document.getElementById("mList"); if (el) el.innerHTML = `<div class="warn">${esc(errMsg(e))}</div>`; }
+}
+
+/* ===== 기록 추가·수정 ===== */
+function openEntry(e) {
+  const isNew = !e;
+  e = e || { type: "out", date: S.year === thisYear ? today() : `${S.year}-01-01`, category: "", desc: "", amount: 0, method: METHODS[0], memo: "" };
+  let type = e.type;
+  const m = modal(`<h3>${isNew ? "기록 추가" : "기록 수정"}</h3>
+    <div class="seg"><button data-ty="in" class="in">수입</button><button data-ty="out" class="out">지출</button></div>
+    <div class="grid2"><label class="f">날짜<input type="date" id="eD" value="${e.date}"></label>
+      <label class="f">금액(원)<input id="eA" inputmode="numeric" value="${e.amount ? won(e.amount) : ""}" placeholder="0"></label></div>
+    <label class="f">계정<select id="eC"></select></label>
+    <label class="f">내용<input id="eT" value="${esc(e.desc)}" placeholder="예: 부부행복특강 강사 사례비"></label>
+    <div class="grid2"><label class="f">결제 방법<select id="eMth">${METHODS.map(x => `<option ${x === e.method ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+      <label class="f">비고<input id="eMemo" value="${esc(e.memo)}"></label></div>
+    ${isNew ? "" : `<div class="meta">작성 ${esc(e.createdByName || "")}${e.updatedByName ? ` · 마지막 수정 ${esc(e.updatedByName)}` : ""}</div>`}
+    <div class="err" id="eErr"></div>
+    <div class="row between">${isNew ? "<span></span>" : `<button class="btn danger" id="eDel">삭제</button>`}
+      <div class="row"><button class="btn" data-close>취소</button><button class="btn primary" id="eSave">저장</button></div></div>`);
+  const $ = s => m.querySelector(s);
+  const setType = t => {
+    type = t;
+    m.querySelectorAll("[data-ty]").forEach(b => b.classList.toggle("on", b.dataset.ty === t));
+    const list = [...S.cats[t]]; if (e.category && e.type === t && !list.includes(e.category)) list.push(e.category);
+    $("#eC").innerHTML = list.map(k => `<option ${k === e.category ? "selected" : ""}>${esc(k)}</option>`).join("");
+  };
+  m.querySelectorAll("[data-ty]").forEach(b => b.onclick = () => setType(b.dataset.ty));
+  setType(type);
+  $("#eA").oninput = ev => { const v = parseWon(ev.target.value); ev.target.value = v ? won(v) : ""; };
+  $("#eSave").onclick = async () => {
+    const date = $("#eD").value, amount = parseWon($("#eA").value);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return $("#eErr").textContent = "날짜를 입력하세요.";
+    if (amount <= 0) return $("#eErr").textContent = "금액을 입력하세요.";
+    const data = { type, date, year: +date.slice(0, 4), category: $("#eC").value, desc: $("#eT").value.trim(), amount, method: $("#eMth").value, memo: $("#eMemo").value.trim() };
+    $("#eSave").disabled = true;
+    try {
+      if (isNew) await addDoc(collection(db, "ledger"), { ...data, createdBy: S.user.uid, createdByName: S.me.name, createdAt: serverTimestamp() });
+      else await updateDoc(doc(db, "ledger", e.id), { ...data, updatedBy: S.user.uid, updatedByName: S.me.name, updatedAt: serverTimestamp() });
+      m.remove();
+      toast(data.year !== S.year ? `${data.year}년 장부에 저장했습니다.` : "저장했습니다.");
+    } catch (er) { $("#eSave").disabled = false; $("#eErr").textContent = errMsg(er); }
+  };
+  const del = $("#eDel");
+  if (del) del.onclick = async () => {
+    if (!await confirmBox(`${mdOf(e.date)} ${esc(e.desc || e.category)} <b>${won(e.amount)}원</b> 기록을 삭제할까요?<br><span class="muted small">삭제하면 되돌릴 수 없습니다.</span>`, "삭제", true)) return;
+    try { await deleteDoc(doc(db, "ledger", e.id)); m.remove(); toast("삭제했습니다."); } catch (er) { toast(errMsg(er), 4000); }
+  };
+}
+
+/* ===== 엑셀(CSV) 내보내기 ===== */
+function exportCSV(rows) {
+  const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [["날짜", "구분", "계정", "내용", "수입", "지출", "잔액", "결제 방법", "비고", "작성자"].map(q).join(",")];
+  lines.push([`${S.year}-01-01`, "", "", "전년도 이월", "", "", S.carry, "", "", ""].map(q).join(","));
+  rows.forEach(e => lines.push([e.date, e.type === "in" ? "수입" : "지출", e.category, e.desc, e.type === "in" ? e.amount : "", e.type === "out" ? e.amount : "", e._bal, e.method, e.memo, e.createdByName].map(q).join(",")));
+  const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `회계장부_${S.year}.csv`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ===== 내 정보 ===== */
+function openMe() {
+  const label = amAdmin() ? "관리자" : amTreasurer() ? "회계 담당" : "회원(열람)";
+  const m = modal(`<h3>내 정보</h3><p>${esc(S.me.name)} <span class="role ${amAdmin() ? "admin" : amTreasurer() ? "tr" : "member"}">${label}</span><br><span class="muted small">${esc(S.user.email)}</span></p>
+    <button class="btn" id="nmB">이름 변경</button><button class="btn danger" id="loB">로그아웃</button><button class="btn" data-close>닫기</button>${amAdmin() ? `<div class="meta" style="text-align:center">${VERSION}</div>` : ""}`);
+  m.querySelector("#loB").onclick = () => { m.remove(); signOut(auth); };
+  m.querySelector("#nmB").onclick = async () => {
+    m.remove();
+    const p = modal(`<h3>이름 변경</h3><input id="nIn" value="${esc(S.me.name)}"><div class="row end"><button class="btn" data-close>취소</button><button class="btn primary" id="nOk">저장</button></div>`);
+    p.querySelector("#nOk").onclick = async () => { const n = p.querySelector("#nIn").value.trim(); if (!n) return; try { await updateDoc(doc(db, "users", S.user.uid), { name: n }); p.remove(); toast("변경했습니다."); } catch (e) { toast(errMsg(e), 4000); } };
+  };
+}
+</script>
+</body>
+</html>
