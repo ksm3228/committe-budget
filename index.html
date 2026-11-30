@@ -148,7 +148,7 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== 설정 ===== */
-const VERSION = "v1.0";
+const VERSION = "v1.1";
 const SITE_TITLE = "회계 장부";
 const DEFAULT_CATS = {
   in:  ["교회 예산", "회비", "후원금", "참가비", "이자", "기타 수입"],
@@ -551,7 +551,7 @@ function drawSelBar(rows) {
   if (!bar) { bar = document.createElement("div"); bar.id = "selBar"; bar.className = "selbar"; document.body.appendChild(bar); }
   const picked = S.entries.filter(e => S.sel.has(e.id));
   bar.innerHTML = `<span class="small"><b>${picked.length}건</b> 선택</span>
-    <div class="row"><button class="btn sm" id="sAll">${rows.length && rows.every(e => S.sel.has(e.id)) ? "전체 해제" : "보이는 것 전체"}</button><button class="btn sm" id="sCancel">취소</button><button class="btn sm danger" id="sDel" ${picked.length ? "" : "disabled"}>삭제</button></div>`;
+    <div class="row"><button class="btn sm" id="sAll">${rows.length && rows.every(e => S.sel.has(e.id)) ? "전체 해제" : "전체 선택"}</button><button class="btn sm" id="sCancel">취소</button><button class="btn sm danger" id="sDel" ${picked.length ? "" : "disabled"}>삭제</button></div>`;
   bar.querySelector("#sAll").onclick = () => { const all = rows.every(e => S.sel.has(e.id)); rows.forEach(e => all ? S.sel.delete(e.id) : S.sel.add(e.id)); draw(); };
   bar.querySelector("#sCancel").onclick = () => { S.selMode = false; S.sel.clear(); draw(); };
   bar.querySelector("#sDel").onclick = async () => {
