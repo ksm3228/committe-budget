@@ -4,6 +4,7 @@
  *   ANTHROPIC_API_KEY : Claude API 키
  *   KAKAO_REST_KEY    : 카카오 REST API 키
  *   KAKAO_CLIENT_SECRET : (카카오 앱에서 Client Secret을 켠 경우만)
+ *   NOTIFY_EMAIL      : (선택) 알림 메일 받을 주소. 없으면 이 스크립트 소유자 Gmail
  *   KAKAO_REFRESH     : 자동 저장됨 (다시 연결하려면 이 속성을 지우고 ?kakao=login 접속)
  * 수정 후: 배포 → 배포 관리 → 연필 → 버전 "새 버전" → 배포 (URL 그대로)
  */
@@ -116,9 +117,14 @@ function notifySignup(idToken) {
 
   const name = (f.name && f.name.stringValue) || '', email = (f.email && f.email.stringValue) || '';
   const when = Utilities.formatDate(new Date(), 'Asia/Seoul', 'M월 d일 HH:mm');
-  kakaoSend('[회계 장부] 새 가입 신청\n' + name + ' (' + email + ')\n' + when + '\n\n회원 탭에서 승인해 주세요.', SITE_URL, '승인하러 가기');
+  const res = { ok: true };
+  try { kakaoSend('[회계 장부] 새 가입 신청\n' + name + ' (' + email + ')\n' + when + '\n\n회원 탭에서 승인해 주세요.', SITE_URL, '승인하러 가기'); res.kakao = 'sent'; }
+  catch (er) { res.kakao = String(er.message || er); }
+  try { mailSignup(name, email, when); res.mail = 'sent'; }
+  catch (er) { res.mail = String(er.message || er); }
+  if (res.kakao !== 'sent' && res.mail !== 'sent') { res.ok = false; return res; }   // 둘 다 실패하면 다음 신청 때 다시 시도
   props.setProperty(nkey, '1');
-  return { ok: true };
+  return res;
 }
 function tokenUid(idToken) {
   if (!idToken) throw new Error('로그인이 필요합니다.');
@@ -129,6 +135,19 @@ function tokenUid(idToken) {
   if (!uid) throw new Error('로그인 정보가 올바르지 않습니다.');
   return uid;
 }
+
+/* ===== Gmail 알림 ===== */
+function notifyTo() { return prop('NOTIFY_EMAIL') || Session.getEffectiveUser().getEmail(); }
+function mailSignup(name, email, when) {
+  const html = '<div style="font-family:sans-serif;font-size:15px;line-height:1.7">'
+    + '<b>회계 장부에 새 가입 신청이 들어왔습니다.</b><br><br>'
+    + '이름: ' + esc(name) + '<br>이메일: ' + esc(email) + '<br>시간: ' + esc(when) + '<br><br>'
+    + '<a href="' + SITE_URL + '" style="display:inline-block;background:#2f6fed;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">승인하러 가기</a></div>';
+  MailApp.sendEmail({ to: notifyTo(), subject: '[회계 장부] 새 가입 신청 - ' + name, htmlBody: html, name: '회계 장부' });
+}
+function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+/* 편집기에서 실행: 메일 권한 승인 + 테스트 */
+function testMail() { mailSignup('테스트', 'test@example.com', Utilities.formatDate(new Date(), 'Asia/Seoul', 'M월 d일 HH:mm')); }
 
 /* 최근 가입 알림 결과 10건 (이름·이메일 없이) */
 function saveDiag(r) {
