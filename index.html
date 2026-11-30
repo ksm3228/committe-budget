@@ -152,7 +152,7 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch, increment } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== 설정 ===== */
-const VERSION = "v1.3";
+const VERSION = "v1.4";
 const SITE_TITLE = "회계 장부";
 const DEFAULT_CATS = {
   in:  ["교회 예산", "회비", "후원금", "참가비", "이자", "기타 수입"],
@@ -277,8 +277,15 @@ function renderLogin() {
       if (signup) {
         if (!nm) return err("이름을 입력하세요.");
         S.pendingName = nm;
-        const c = await createUserWithEmailAndPassword(auth, em, pw);
-        await updateProfile(c.user, { displayName: nm });
+        try {
+          const c = await createUserWithEmailAndPassword(auth, em, pw);
+          await updateProfile(c.user, { displayName: nm });
+        } catch (e1) {
+          if (e1.code !== "auth/email-already-in-use") throw e1;
+          // 삭제된 회원 재가입: 로그인 계정은 남아 있으므로 같은 비밀번호로 로그인 → 회원 정보가 없으면 새로 승인 대기 신청
+          try { await signInWithEmailAndPassword(auth, em, pw); }
+          catch (e2) { S.pendingName = null; return err("이미 가입한 적이 있는 이메일입니다. 예전 비밀번호로 가입하거나, 아래 '비밀번호 찾기'로 비밀번호를 다시 정하세요."); }
+        }
       } else await signInWithEmailAndPassword(auth, em, pw);
     } catch (e) { S.pendingName = null; err(authErr(e.code)); }
   };

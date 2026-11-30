@@ -98,11 +98,12 @@ function notifySignup(idToken) {
   const d = UrlFetchApp.fetch('https://firestore.googleapis.com/v1/projects/' + PROJECT_ID + '/databases/(default)/documents/users/' + uid, {
     headers: { Authorization: 'Bearer ' + idToken }, muteHttpExceptions: true });
   if (d.getResponseCode() !== 200) throw new Error('회원 정보 없음');
-  const f = JSON.parse(d.getContentText()).fields || {};
+  const dj = JSON.parse(d.getContentText()), f = dj.fields || {};
   if (!(f.role && f.role.stringValue === 'pending')) return { ok: true, skipped: 'not pending' };
 
-  const props = PropertiesService.getScriptProperties();
-  if (props.getProperty('notified_' + uid)) return { ok: true, skipped: 'already' };
+  // 같은 신청에는 한 번만 (삭제 후 재가입하면 회원 문서 생성 시각이 달라 다시 알림)
+  const props = PropertiesService.getScriptProperties(), nkey = 'notified_' + uid + '_' + (dj.createTime || '');
+  if (props.getProperty(nkey)) return { ok: true, skipped: 'already' };
   const dayKey = 'cnt_' + Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMdd');
   const cache = CacheService.getScriptCache(), n = +(cache.get(dayKey) || 0);
   if (n >= DAILY_NOTIFY_LIMIT) return { ok: true, skipped: 'limit' };
@@ -111,7 +112,7 @@ function notifySignup(idToken) {
   const name = (f.name && f.name.stringValue) || '', email = (f.email && f.email.stringValue) || '';
   const when = Utilities.formatDate(new Date(), 'Asia/Seoul', 'M월 d일 HH:mm');
   kakaoSend('[회계 장부] 새 가입 신청\n' + name + ' (' + email + ')\n' + when + '\n\n회원 탭에서 승인해 주세요.', SITE_URL, '승인하러 가기');
-  props.setProperty('notified_' + uid, '1');
+  props.setProperty(nkey, '1');
   return { ok: true };
 }
 function tokenUid(idToken) {
