@@ -114,6 +114,18 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mu
 .imgview{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;padding:16px;cursor:zoom-out}
 .imgview img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
 .filled{animation:fl 1.2s}
+.modal.wide{max-width:760px}
+.bk-list{display:flex;flex-direction:column;gap:8px}
+.bk{display:flex;gap:10px;border:1px solid var(--line);border-radius:10px;padding:10px;background:#fff}
+.bk.off{opacity:.55}
+.bk img{width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--line);cursor:zoom-in;flex:0 0 auto;background:#eee}
+.bk-f{flex:1;min-width:0;display:grid;grid-template-columns:120px 1fr 110px;gap:6px}
+.bk-f input,.bk-f select{padding:7px 8px;font-size:14px;border-radius:8px}
+.bk-f .w2{grid-column:span 2}
+.bk-top{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:13px}
+.bk-top input{width:auto}
+.bk-st{color:var(--muted)}.bk-st.ok{color:var(--ok)}.bk-st.bad{color:var(--danger)}.bk-st.dup{color:var(--warn);font-weight:600}
+@media(max-width:620px){.bk-f{grid-template-columns:1fr 1fr}.bk-f .w2{grid-column:1/-1}}
 @keyframes fl{0%{background:#fff3c4}100%{background:#fff}}
 </style>
 </head>
@@ -125,7 +137,7 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== 설정 ===== */
-const VERSION = "v0.6";
+const VERSION = "v0.7";
 const SITE_TITLE = "회계 장부";
 const DEFAULT_CATS = {
   in:  ["교회 예산", "회비", "후원금", "참가비", "이자", "기타 수입"],
@@ -404,7 +416,7 @@ function drawBook(main, c, sumHTML) {
       <select id="fT"><option value="all">수입·지출</option><option value="in" ${S.fType === "in" ? "selected" : ""}>수입</option><option value="out" ${S.fType === "out" ? "selected" : ""}>지출</option></select>
       <select id="fC"><option value="all">전체 계정</option>${allCats.map(k => `<option ${S.fCat === k ? "selected" : ""}>${esc(k)}</option>`).join("")}</select>
       <input id="fQ" placeholder="내용 검색" value="${esc(S.search)}">
-      <button class="btn sm" id="csvB">엑셀(CSV)</button>
+      ${amTreasurer() ? `<button class="btn sm" id="bulkB">🧾 영수증 여러 장</button>` : ""}<button class="btn sm" id="csvB">엑셀(CSV)</button>
     </div>
     ${filtered ? `<div class="meta" style="margin:0 2px 8px">검색 결과 ${rows.length}건 · 수입 ${won(fin)} · 지출 ${won(fout)}</div>` : ""}
     ${S.loadErr ? `<div class="warn">${esc(S.loadErr)}</div>` : !S.loaded ? `<div class="empty"><div class="spin"></div></div>`
@@ -416,6 +428,7 @@ function drawBook(main, c, sumHTML) {
   $("fC").onchange = e => { S.fCat = e.target.value; draw(); };
   $("fQ").oninput = e => { S.search = e.target.value; clearTimeout(S._qt); S._qt = setTimeout(() => { draw(); const i = $("fQ"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
   $("csvB").onclick = () => exportCSV(rows);
+  const bk = $("bulkB"); if (bk) bk.onclick = openBulk;
   main.querySelectorAll(".lrow.click").forEach(r => r.onclick = () => { const x = S.entries.find(y => y.id === r.dataset.id); if (x) amTreasurer() ? openEntry(x) : openView(x); });
 }
 
@@ -668,6 +681,122 @@ function openEntry(e) {
       if (e.hasReceipt) deleteDoc(doc(db, "receipts", e.id)).catch(() => {});
       document.removeEventListener("paste", onPaste); m.remove(); toast("삭제했습니다.");
     } catch (er) { toast(errMsg(er), 4000); }
+  };
+}
+
+/* ===== 영수증 여러 장 한 번에 ===== */
+function openBulk() {
+  const items = [];   // {id, file, data, st, stCls, inc, f:{type,date,amount,category,desc,method}}
+  let busy = 0, seq = 0;
+  const m = modal(`<h3>영수증 여러 장 입력</h3>
+    <div class="rcpt" id="bkDrop"><div class="row wrap"><button class="btn" id="bkAdd">📷 사진 고르기</button>
+      <span class="meta">여러 장 선택 · 끌어다 놓기 · 붙여넣기(⌘V)${aiOn() ? "<br>자동으로 읽어 채운 뒤, 확인하고 한 번에 저장합니다" : ""}</span></div>
+      <input type="file" id="bkFile" accept="image/*" multiple hidden></div>
+    <div class="meta" id="bkSum"></div>
+    <div class="bk-list" id="bkList"></div>
+    <div class="err" id="bkErr"></div>
+    <div class="row end"><button class="btn" data-close>닫기</button><button class="btn primary" id="bkSave" disabled>저장</button></div>`);
+  m.querySelector(".modal").classList.add("wide");
+  const $ = s => m.querySelector(s);
+  const catOpts = (t, cur) => { const l = [...S.cats[t]]; if (cur && !l.includes(cur)) l.push(cur); return l.map(k => `<option ${k === cur ? "selected" : ""}>${esc(k)}</option>`).join(""); };
+  const isDup = f => S.entries.some(e => e.date === f.date && e.amount === f.amount) || items.some(o => o.f !== f && o.inc && o.f.date === f.date && o.f.amount === f.amount && o.done);
+  const draw = () => {
+    const list = $("#bkList"); if (!list) return;
+    list.innerHTML = items.map(o => `<div class="bk ${o.inc ? "" : "off"}" data-i="${o.id}">
+      <img src="${o.data || ""}" alt="">
+      <div class="bk-f">
+        <div class="bk-top"><input type="checkbox" data-k="inc" ${o.inc ? "checked" : ""}><span class="bk-st ${o.stCls || ""}">${o.st}</span></div>
+        <input type="date" data-k="date" value="${o.f.date}">
+        <select data-k="category">${catOpts(o.f.type, o.f.category)}</select>
+        <input data-k="amount" inputmode="numeric" placeholder="금액" value="${o.f.amount ? won(o.f.amount) : ""}">
+        <input class="w2" data-k="desc" placeholder="내용" value="${esc(o.f.desc)}">
+        <select data-k="method">${METHODS.map(x => `<option ${x === o.f.method ? "selected" : ""}>${x}</option>`).join("")}</select>
+        <select data-k="type"><option value="out" ${o.f.type === "out" ? "selected" : ""}>지출</option><option value="in" ${o.f.type === "in" ? "selected" : ""}>수입</option></select>
+      </div></div>`).join("");
+    const ok = items.filter(o => o.inc && o.data && o.f.amount > 0);
+    const tot = ok.reduce((a, o) => a + (o.f.type === "in" ? o.f.amount : -o.f.amount), 0);
+    $("#bkSum").textContent = items.length ? `${items.length}장 · 저장할 기록 ${ok.length}건 · 합계 ${tot < 0 ? "−" : "+"}${won(Math.abs(tot))}원${busy ? ` · 읽는 중 ${busy}장` : ""}` : "";
+    $("#bkSave").disabled = !ok.length;
+    $("#bkSave").textContent = ok.length ? `${ok.length}건 저장` : "저장";
+  };
+  $("#bkList").addEventListener("input", ev => {
+    const el = ev.target, k = el.dataset.k, o = items.find(x => x.id === +el.closest("[data-i]").dataset.i); if (!o || !k) return;
+    if (k === "inc") { o.inc = el.checked; return draw(); }
+    if (k === "amount") { const v = parseWon(el.value); o.f.amount = v; el.value = v ? won(v) : ""; }
+    else o.f[k] = el.value;
+    if (k === "type") { o.f.category = S.cats[o.f.type][0]; draw(); }
+    else { const tot = $("#bkSum"); const save = items.filter(x => x.inc && x.data && x.f.amount > 0).length; $("#bkSave").disabled = !save; $("#bkSave").textContent = save ? `${save}건 저장` : "저장"; }
+  });
+  $("#bkList").addEventListener("click", ev => { const im = ev.target.closest("img"); if (im && im.src) showImage(im.src); });
+  const queue = [];
+  const pump = async () => {
+    while (busy < 2 && queue.length) {
+      const o = queue.shift(); busy++; draw();
+      (async () => {
+        try {
+          const d = await readReceiptAI(o.data);
+          const t = d.type === "in" ? "in" : "out";
+          o.f.type = t;
+          o.f.category = S.cats[t].includes(d.category) ? d.category : S.cats[t][0];
+          if (/^\d{4}-\d{2}-\d{2}$/.test(d.date || "")) o.f.date = d.date;
+          if (+d.amount > 0) o.f.amount = +d.amount;
+          o.f.desc = d.desc || d.store || "";
+          if (METHODS.includes(d.method)) o.f.method = d.method;
+          o.done = true;
+          if (isDup(o.f)) { o.inc = false; o.st = "⚠ 중복 의심 (같은 날짜·금액 기록 있음)"; o.stCls = "dup"; }
+          else { o.st = "읽기 완료"; o.stCls = "ok"; }
+        } catch (er) { o.done = true; o.st = "읽기 실패 — 직접 입력하세요 (" + esc(er.message || er) + ")"; o.stCls = "bad"; }
+        busy--; draw(); pump();
+      })();
+    }
+  };
+  const addFiles = async files => {
+    files = [...files].filter(f => f.type.startsWith("image/"));
+    if (!files.length) return;
+    if (items.length + files.length > 40) { toast("한 번에 40장까지 가능합니다."); files = files.slice(0, 40 - items.length); }
+    for (const f of files) {
+      const o = { id: ++seq, data: null, inc: true, done: false, st: "사진 준비 중…", stCls: "",
+        f: { type: "out", date: S.year === thisYear ? today() : `${S.year}-01-01`, amount: 0, category: S.cats.out[0], desc: "", method: METHODS[0] } };
+      items.push(o); draw();
+      try { o.data = await compressImage(f); o.st = aiOn() ? "읽기 대기 중…" : "사진 첨부됨 — 직접 입력하세요"; if (aiOn()) queue.push(o); }
+      catch { o.inc = false; o.st = "사진을 열 수 없습니다"; o.stCls = "bad"; }
+      draw();
+    }
+    pump();
+  };
+  $("#bkAdd").onclick = () => $("#bkFile").click();
+  $("#bkFile").onchange = ev => { addFiles(ev.target.files); ev.target.value = ""; };
+  const dz = $("#bkDrop");
+  dz.ondragover = ev => { ev.preventDefault(); dz.classList.add("drag"); };
+  dz.ondragleave = () => dz.classList.remove("drag");
+  dz.ondrop = ev => { ev.preventDefault(); dz.classList.remove("drag"); addFiles(ev.dataTransfer.files); };
+  const onPaste = ev => {
+    if (!document.body.contains(m)) return document.removeEventListener("paste", onPaste);
+    const fs = [...(ev.clipboardData?.items || [])].filter(i => i.type.startsWith("image/")).map(i => i.getAsFile());
+    if (fs.length) { ev.preventDefault(); addFiles(fs); }
+  };
+  document.addEventListener("paste", onPaste);
+  $("#bkSave").onclick = async () => {
+    const todo = items.filter(o => o.inc && o.data && o.f.amount > 0 && !o.saved);
+    const bad = todo.filter(o => !/^\d{4}-\d{2}-\d{2}$/.test(o.f.date));
+    if (bad.length) return $("#bkErr").textContent = "날짜가 빠진 기록이 있습니다.";
+    if (busy && !await confirmBox(`아직 읽는 중인 사진이 ${busy}장 있습니다. 지금까지 된 것만 저장할까요?`, "저장")) return;
+    $("#bkSave").disabled = true; $("#bkErr").textContent = "";
+    let ok = 0, fail = 0;
+    for (const o of todo) {
+      if (!o.done && aiOn()) continue;
+      o.st = "저장 중…"; o.stCls = ""; draw();
+      try {
+        const r = doc(collection(db, "ledger")), f = o.f, year = +f.date.slice(0, 4);
+        await setDoc(doc(db, "receipts", r.id), { data: o.data, year, updatedBy: S.user.uid, updatedAt: serverTimestamp() });
+        await setDoc(r, { type: f.type, date: f.date, year, category: f.category, desc: f.desc.trim(), amount: f.amount, method: f.method, memo: "", hasReceipt: true,
+          createdBy: S.user.uid, createdByName: S.me.name, createdAt: serverTimestamp() });
+        o.saved = true; o.inc = false; o.st = "✓ 저장됨"; o.stCls = "ok"; ok++;
+      } catch (er) { o.st = "저장 실패: " + errMsg(er); o.stCls = "bad"; fail++; }
+      draw();
+    }
+    toast(`${ok}건 저장했습니다.${fail ? ` (실패 ${fail}건)` : ""}`, 3000);
+    if (!fail && !busy && items.every(o => o.saved || !o.inc)) { document.removeEventListener("paste", onPaste); m.remove(); }
   };
 }
 
