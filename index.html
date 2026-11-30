@@ -152,7 +152,7 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch, increment } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== 설정 ===== */
-const VERSION = "v1.2";
+const VERSION = "v1.3";
 const SITE_TITLE = "회계 장부";
 const DEFAULT_CATS = {
   in:  ["교회 예산", "회비", "후원금", "참가비", "이자", "기타 수입"],
@@ -296,7 +296,10 @@ async function ensureUserDoc(u) {
     b.set(r, { ...base, role: "admin" });
     b.set(doc(db, "config", "app"), { initializedBy: u.uid, createdAt: serverTimestamp() });
     await b.commit();
-  } else await setDoc(r, { ...base, role: "pending" });
+  } else {
+    await setDoc(r, { ...base, role: "pending" });
+    if (aiOn()) u.getIdToken().then(t => fetch(GAS_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "signup", idToken: t }) })).catch(() => {});   // 관리자 카톡 알림
+  }
 }
 
 onAuthStateChanged(auth, async u => {

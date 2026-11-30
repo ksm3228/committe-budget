@@ -1,18 +1,31 @@
 /**
- * 회계 장부 — 영수증 읽기 (Claude API 중계)
- * 1) 프로젝트 설정(톱니) → 스크립트 속성 → ANTHROPIC_API_KEY 에 Claude API 키 저장
- * 2) 배포 → 새 배포 → 웹 앱 / 실행: 나 / 액세스: 모든 사용자 → 웹 앱 URL을 index.html의 GAS_URL에 넣기
+ * 회계 장부 — 영수증 읽기(Claude API 중계) + 가입 신청 카카오톡 알림
+ * 스크립트 속성
+ *   ANTHROPIC_API_KEY : Claude API 키
+ *   KAKAO_REST_KEY    : 카카오 REST API 키
+ *   KAKAO_CLIENT_SECRET : (카카오 앱에서 Client Secret을 켠 경우만)
+ *   KAKAO_REFRESH     : 자동 저장됨 (다시 연결하려면 이 속성을 지우고 ?kakao=login 접속)
+ * 수정 후: 배포 → 배포 관리 → 연필 → 버전 "새 버전" → 배포 (URL 그대로)
  */
+const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxq4x9oKFnPN8Cho2ubgUMW2ApKDco-pH_jJpDC4iMp82lIxn8zPrGihjV6kKKq8kiB/exec';
+const SITE_URL = 'https://ksm3228.github.io/committe-budget/';
+const DAILY_NOTIFY_LIMIT = 30;        // 하루 최대 알림 수 (도배 방지)
 const FIREBASE_API_KEY = 'AIzaSyC0-DoZOQNDIA8K09p5MgzebtjXLmMC-bA';
 const PROJECT_ID = 'committe-budget';
 const MODEL = 'claude-haiku-5-5';     // 더 정확하게: 'claude-sonnet-5-5'
 const HOURLY_LIMIT = 60;              // 회원 1명당 1시간 최대 횟수
 
-function doGet() { return out({ ok: true, msg: '회계 장부 영수증 읽기 서버' }); }
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (p.kakao === 'login') return kakaoLoginPage();
+  if (p.code || p.error) return kakaoCallback(p);
+  return out({ ok: true, msg: '회계 장부 서버', kakao: !!prop('KAKAO_REFRESH') });
+}
 
 function doPost(e) {
   try {
     const req = JSON.parse(e.postData.contents || '{}');
+    if (req.action === 'signup') return out(notifySignup(req.idToken));
     const user = checkUser(req.idToken);
     if (!req.image) throw new Error('사진이 없습니다.');
     if (req.image.length > 1500000) throw new Error('사진이 너무 큽니다.');
@@ -78,5 +91,95 @@ function askClaude(b64, mediaType, cats, methods) {
   d.amount = Math.round(+String(d.amount || 0).replace(/[^\d.]/g, '') || 0);
   return d;
 }
+
+/* ===== 가입 신청 알림 ===== */
+function notifySignup(idToken) {
+  const uid = tokenUid(idToken);
+  const d = UrlFetchApp.fetch('https://firestore.googleapis.com/v1/projects/' + PROJECT_ID + '/databases/(default)/documents/users/' + uid, {
+    headers: { Authorization: 'Bearer ' + idToken }, muteHttpExceptions: true });
+  if (d.getResponseCode() !== 200) throw new Error('회원 정보 없음');
+  const f = JSON.parse(d.getContentText()).fields || {};
+  if (!(f.role && f.role.stringValue === 'pending')) return { ok: true, skipped: 'not pending' };
+
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('notified_' + uid)) return { ok: true, skipped: 'already' };
+  const dayKey = 'cnt_' + Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMdd');
+  const cache = CacheService.getScriptCache(), n = +(cache.get(dayKey) || 0);
+  if (n >= DAILY_NOTIFY_LIMIT) return { ok: true, skipped: 'limit' };
+  cache.put(dayKey, String(n + 1), 21600);
+
+  const name = (f.name && f.name.stringValue) || '', email = (f.email && f.email.stringValue) || '';
+  const when = Utilities.formatDate(new Date(), 'Asia/Seoul', 'M월 d일 HH:mm');
+  kakaoSend('[회계 장부] 새 가입 신청\n' + name + ' (' + email + ')\n' + when + '\n\n회원 탭에서 승인해 주세요.', SITE_URL, '승인하러 가기');
+  props.setProperty('notified_' + uid, '1');
+  return { ok: true };
+}
+function tokenUid(idToken) {
+  if (!idToken) throw new Error('로그인이 필요합니다.');
+  const r = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + FIREBASE_API_KEY, {
+    method: 'post', contentType: 'application/json', payload: JSON.stringify({ idToken: idToken }), muteHttpExceptions: true });
+  const j = JSON.parse(r.getContentText());
+  const uid = j.users && j.users[0] && j.users[0].localId;
+  if (!uid) throw new Error('로그인 정보가 올바르지 않습니다.');
+  return uid;
+}
+
+/* ===== 카카오톡 나에게 보내기 ===== */
+function prop(k) { return PropertiesService.getScriptProperties().getProperty(k); }
+function kakaoAuthUrl(state) {
+  return 'https://kauth.kakao.com/oauth/authorize?response_type=code&scope=talk_message&client_id=' + encodeURIComponent(prop('KAKAO_REST_KEY'))
+    + '&redirect_uri=' + encodeURIComponent(WEB_APP_URL) + '&state=' + state;
+}
+function page(html) {
+  return HtmlService.createHtmlOutput('<meta name="viewport" content="width=device-width,initial-scale=1"><div style="font-family:sans-serif;padding:24px;line-height:1.7;font-size:16px">' + html + '</div>')
+    .setTitle('카카오톡 알림 연결').setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+function kakaoLoginPage() {
+  if (!prop('KAKAO_REST_KEY')) return page('스크립트 속성에 <b>KAKAO_REST_KEY</b>를 먼저 넣어주세요.');
+  if (prop('KAKAO_REFRESH')) return page('이미 카카오톡이 연결되어 있습니다.<br>다시 연결하려면 스크립트 속성에서 <b>KAKAO_REFRESH</b>를 지운 뒤 다시 접속하세요.');
+  const state = Utilities.getUuid();
+  CacheService.getScriptCache().put('kstate_' + state, '1', 600);
+  return page('<b>회계 장부 가입 알림</b>을 받을 카카오 계정으로 로그인하세요.<br><br><a href="' + kakaoAuthUrl(state) + '" target="_top" style="display:inline-block;background:#FEE500;color:#000;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">카카오로 연결하기</a>');
+}
+function kakaoCallback(p) {
+  if (p.error) return page('연결이 취소되었습니다: ' + p.error);
+  const cache = CacheService.getScriptCache();
+  if (!p.state || !cache.get('kstate_' + p.state)) return page('연결 시간이 지났습니다. 처음부터 다시 해주세요.');
+  cache.remove('kstate_' + p.state);
+  if (prop('KAKAO_REFRESH')) return page('이미 연결되어 있습니다.');
+  const payload = { grant_type: 'authorization_code', client_id: prop('KAKAO_REST_KEY'), redirect_uri: WEB_APP_URL, code: p.code };
+  if (prop('KAKAO_CLIENT_SECRET')) payload.client_secret = prop('KAKAO_CLIENT_SECRET');
+  const r = UrlFetchApp.fetch('https://kauth.kakao.com/oauth/token', { method: 'post', payload: payload, muteHttpExceptions: true });
+  const j = JSON.parse(r.getContentText());
+  if (!j.refresh_token) return page('연결 실패: ' + (j.error_description || r.getContentText()));
+  PropertiesService.getScriptProperties().setProperty('KAKAO_REFRESH', j.refresh_token);
+  cache.put('kakao_access', j.access_token, Math.max(60, (j.expires_in || 3600) - 300));
+  try { kakaoSend('[회계 장부] 카카오톡 알림이 연결되었습니다. ✅\n새 가입 신청이 들어오면 여기로 알려드립니다.', SITE_URL, '장부 열기'); }
+  catch (err) { return page('연결은 됐지만 테스트 메시지 전송 실패: ' + err.message + '<br>카카오 앱의 <b>플랫폼 → Web</b>에 ' + SITE_URL.replace(/\/committe-budget\/$/, '') + ' 등록을 확인하세요.'); }
+  return page('✅ 연결 완료! 카카오톡 <b>나와의 채팅</b>에 테스트 메시지를 보냈습니다.<br>이 창은 닫아도 됩니다.');
+}
+function kakaoAccess() {
+  const cache = CacheService.getScriptCache();
+  const c = cache.get('kakao_access'); if (c) return c;
+  const rt = prop('KAKAO_REFRESH'); if (!rt) throw new Error('카카오톡 미연결');
+  const payload = { grant_type: 'refresh_token', client_id: prop('KAKAO_REST_KEY'), refresh_token: rt };
+  if (prop('KAKAO_CLIENT_SECRET')) payload.client_secret = prop('KAKAO_CLIENT_SECRET');
+  const r = UrlFetchApp.fetch('https://kauth.kakao.com/oauth/token', { method: 'post', payload: payload, muteHttpExceptions: true });
+  const j = JSON.parse(r.getContentText());
+  if (!j.access_token) throw new Error('카카오 토큰 갱신 실패: ' + (j.error_description || r.getResponseCode()));
+  if (j.refresh_token) PropertiesService.getScriptProperties().setProperty('KAKAO_REFRESH', j.refresh_token);   // 만료 1개월 전부터 새로 발급됨
+  cache.put('kakao_access', j.access_token, Math.max(60, (j.expires_in || 3600) - 300));
+  return j.access_token;
+}
+function kakaoSend(text, url, btn) {
+  const tpl = { object_type: 'text', text: text, link: { web_url: url, mobile_web_url: url }, button_title: btn || '열기' };
+  const r = UrlFetchApp.fetch('https://kapi.kakao.com/v2/api/talk/memo/default/send', {
+    method: 'post', headers: { Authorization: 'Bearer ' + kakaoAccess() }, payload: { template_object: JSON.stringify(tpl) }, muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error('카카오 전송 실패: ' + r.getContentText());
+}
+/* 편집기에서 직접 실행해 보는 테스트 */
+function testKakao() { kakaoSend('[회계 장부] 테스트 알림입니다.', SITE_URL, '장부 열기'); }
+/* 카카오 리프레시 토큰 유지용 (트리거: 매주 1회 권장) */
+function keepKakaoAlive() { CacheService.getScriptCache().remove('kakao_access'); kakaoAccess(); }
 
 function out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
