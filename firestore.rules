@@ -8,8 +8,10 @@ service cloud.firestore {
     function me() { return get(userPath(request.auth.uid)).data; }
     function approved() { return hasDoc() && me().role in ['member', 'admin']; }
     function isAdmin() { return hasDoc() && me().role == 'admin'; }
-    // 회계 담당: 관리자 + 관리자가 지정한 회원
+    // 회계 담당: 관리자 + 관리자가 지정한 회원 (모든 장부 열람·수정)
     function isTreasurer() { return isAdmin() || (approved() && me().get('treasurer', false) == true); }
+    // 일반 회원: 관리자가 허용한 장부만 열람
+    function canBook(b) { return isTreasurer() || (approved() && b in me().get('books', [])); }
     function okAmount() { return request.resource.data.amount is int && request.resource.data.amount > 0; }
 
     // 처음 가입한 사람 = 관리자
@@ -23,7 +25,7 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
       allow create: if signedIn() && request.auth.uid == uid
-        && !request.resource.data.keys().hasAny(['treasurer'])
+        && !request.resource.data.keys().hasAny(['treasurer', 'books'])
         && (request.resource.data.role == 'pending'
           || (request.resource.data.role == 'admin' && !exists(cfgPath()) && existsAfter(cfgPath())));
       allow update: if
@@ -33,28 +35,30 @@ service cloud.firestore {
       allow delete: if isAdmin() && request.auth.uid != uid;
     }
 
-    match /ledger/{id} {
-      allow read: if approved();
-      allow create: if isTreasurer() && request.resource.data.createdBy == request.auth.uid && okAmount();
-      allow update: if isTreasurer() && okAmount();
-      allow delete: if isTreasurer();
-    }
-    match /ledgerConfig/{id} {
-      allow read: if approved();
-      allow write: if isTreasurer();
-    }
-    match /ledgerYears/{id} {
-      allow read: if approved();
-      allow write: if isTreasurer();
-    }
     // 장부(위원회) 탭
     match /books/{id} {
       allow read: if approved();
       allow write: if isTreasurer();
     }
+
+    match /ledger/{id} {
+      allow read: if canBook(resource.data.bookId);
+      allow create: if isTreasurer() && request.resource.data.createdBy == request.auth.uid && okAmount();
+      allow update: if isTreasurer() && okAmount();
+      allow delete: if isTreasurer();
+    }
+    match /ledgerConfig/{bookId} {
+      allow read: if canBook(bookId);
+      allow write: if isTreasurer();
+    }
+    match /ledgerYears/{id} {
+      allow read: if isTreasurer() || resource == null || canBook(resource.data.get('bookId', 'main'));
+      allow write: if isTreasurer();
+    }
     // 영수증 사진 (기록 id와 같은 id)
     match /receipts/{id} {
-      allow read: if approved();
+      allow read: if isTreasurer()
+        || (approved() && canBook(get(/databases/$(database)/documents/ledger/$(id)).data.bookId));
       allow write: if isTreasurer() && (request.resource == null || request.resource.data.data.size() < 1000000);
     }
   }

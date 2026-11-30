@@ -148,7 +148,7 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== 설정 ===== */
-const VERSION = "v0.9";
+const VERSION = "v1.0";
 const SITE_TITLE = "회계 장부";
 const DEFAULT_CATS = {
   in:  ["교회 예산", "회비", "후원금", "참가비", "이자", "기타 수입"],
@@ -188,6 +188,8 @@ try { const y = +localStorage.getItem("lg_year"); if (y > 2000) S.year = y; S.bo
 // 장부(위원회) 구분: 'main' = 처음 만든 기본 장부 (예전 기록은 bookId 없음 → main)
 const bookOf = e => e.bookId || "main";
 const yrId = (y, b = S.book) => b === "main" ? String(y) : `${b}_${y}`;
+const canSee = id => amTreasurer() || (S.me?.books || []).includes(id);
+const visBooks = () => S.books.filter(b => canSee(b.id));
 const bookName = () => (S.books.find(b => b.id === S.book) || {}).name || "기본 장부";
 const isKakao = /KAKAOTALK/i.test(navigator.userAgent);
 const amAdmin = () => S.me?.role === "admin";
@@ -299,10 +301,11 @@ onAuthStateChanged(auth, async u => {
       try { await ensureUserDoc(u); } catch (e) { renderWaiting(); }
       S.pendingName = null; ensuring = false; return;
     }
-    const prevRole = S.me?.role, prevTr = amTreasurer();
+    const prevRole = S.me?.role, prevTr = amTreasurer(), prevBooks = JSON.stringify(S.me?.books || []);
     S.me = { id: s.id, ...s.data() };
     if (!["member", "admin"].includes(S.me.role)) { S.mainReady = false; unsubMain(); return renderWaiting(); }
     if (!S.mainReady || prevRole !== S.me.role || prevTr !== amTreasurer()) renderMain();
+    else if (prevBooks !== JSON.stringify(S.me.books || [])) fixBook();
   }, () => renderWaiting());
 });
 function unsubMain() { ["entries", "cfg", "yr", "pending", "books"].forEach(unsub); }
@@ -350,10 +353,9 @@ function renderMain() {
     const l = s.docs.map(d => ({ id: d.id, ...d.data() }));
     if (!l.some(b => b.id === "main")) l.push({ id: "main", name: "기본 장부", order: 0 });
     S.books = l.sort((a, b) => (a.order || 0) - (b.order || 0));
-    if (!S.books.some(b => b.id === S.book)) { S.book = S.books[0].id; listenBook(); }
-    drawBooks();
-  }, () => { S.books = [{ id: "main", name: "기본 장부", order: 0 }]; drawBooks(); });
-  listenCfg();
+    fixBook();
+  }, () => { S.books = [{ id: "main", name: "기본 장부", order: 0 }]; fixBook(); });
+  if (amTreasurer()) migrateLegacy();
   if (amAdmin()) {
     unsub("pending");
     S.unsubs.pending = onSnapshot(query(collection(db, "users"), where("role", "==", "pending")), s => {
@@ -361,11 +363,30 @@ function renderMain() {
       if (S.tab === "members") draw();
     }, () => {});
   }
-  listenYear();
+  S.listenKey = null;
+}
+/* 볼 수 있는 장부로 맞추고 구독 */
+function fixBook() {
+  const vis = visBooks();
+  if (!vis.length) { S.book = null; unsub("entries"); unsub("yr"); unsub("cfg"); S.allYear = []; S.entries = []; S.loaded = true; S.listenKey = null; drawBooks(); return draw(); }
+  if (!vis.some(b => b.id === S.book)) S.book = vis[0].id;
+  drawBooks();
+  const key = S.book + "|" + S.year;
+  if (S.listenKey !== key) { S.listenKey = key; listenCfg(); listenYear(); }
+}
+/* 예전 기록(장부 구분 없음)에 기본 장부 표시 — 관리자·회계 담당 접속 시 1회 */
+async function migrateLegacy() {
+  try { if (localStorage.getItem("lg_mig10")) return; } catch {}
+  try {
+    const [ls, ys] = await Promise.all([getDocs(collection(db, "ledger")), getDocs(collection(db, "ledgerYears"))]);
+    const todo = [...ls.docs.filter(d => !d.data().bookId).map(d => d.ref), ...ys.docs.filter(d => !d.data().bookId && /^\d{4}$/.test(d.id)).map(d => d.ref)];
+    for (let i = 0; i < todo.length; i += 400) { const b = writeBatch(db); todo.slice(i, i + 400).forEach(r => b.update(r, { bookId: "main" })); await b.commit(); }
+    try { localStorage.setItem("lg_mig10", "1"); } catch {}
+  } catch (e) { console.warn("migrate", e); }
 }
 function drawBooks() {
   const el = document.getElementById("books"); if (!el) return;
-  el.innerHTML = S.books.map(b => `<button class="bchip ${b.id === S.book ? "on" : ""}" data-b="${b.id}">${esc(b.name)}${b.id === S.book && amTreasurer() ? `<span class="ed" data-ed="${b.id}" title="이름 변경">✎</span>` : ""}</button>`).join("")
+  el.innerHTML = visBooks().map(b => `<button class="bchip ${b.id === S.book ? "on" : ""}" data-b="${b.id}">${esc(b.name)}${b.id === S.book && amTreasurer() ? `<span class="ed" data-ed="${b.id}" title="이름 변경">✎</span>` : ""}</button>`).join("")
     + (amTreasurer() ? `<button class="bchip add" id="bAdd">＋ 장부 추가</button>` : "");
   el.querySelectorAll("[data-b]").forEach(c => c.onclick = ev => {
     if (ev.target.closest("[data-ed]")) return editBook(c.dataset.b);
@@ -377,9 +398,8 @@ function drawBooks() {
 function switchBook(id) {
   S.book = id; S.fMonth = "all"; S.fCat = "all"; S.search = ""; S.selMode = false; S.sel.clear();
   try { localStorage.setItem("lg_book", id); } catch {}
-  drawBooks(); listenBook();
+  fixBook();
 }
-function listenBook() { listenCfg(); listenYr(); applyBook(); }
 function listenCfg() {
   unsub("cfg");
   const b = S.book;
@@ -417,7 +437,7 @@ function editBook(id) {
       if (!q.empty) return m.querySelector("#bkE").textContent = `기록이 ${q.size}건 있어 삭제할 수 없습니다. 기록을 먼저 지워 주세요.`;
       if (!await confirmBox(`'${esc(b.name)}' 장부를 삭제할까요?`, "삭제", true)) return;
       await deleteDoc(doc(db, "books", b.id)); deleteDoc(doc(db, "ledgerConfig", b.id)).catch(() => {});
-      m.remove(); switchBook("main");
+      m.remove(); S.book = "main"; fixBook();
     } catch (er) { m.querySelector("#bkE").textContent = errMsg(er); }
   };
 }
@@ -425,7 +445,7 @@ function setYear(y) {
   S.year = y; S.fMonth = "all"; S.fCat = "all";
   try { localStorage.setItem("lg_year", y); } catch {}
   document.getElementById("yLbl").textContent = y + "년";
-  listenYear();
+  fixBook();
 }
 function listenYr() {
   unsub("yr"); S.carry = 0; S.carryMemo = "";
@@ -437,14 +457,15 @@ function listenYr() {
 }
 function listenYear() {
   unsub("entries");
-  S.allYear = []; S.entries = []; S.loaded = false; S.selMode = false; S.sel.clear();
+  S.allYear = []; S.entries = []; S.loaded = false; S.loadErr = null; S.selMode = false; S.sel.clear();
   listenYr(); draw();
   const y = S.year;
-  S.unsubs.entries = onSnapshot(query(collection(db, "ledger"), where("year", "==", y)), s => {
-    if (y !== S.year) return;
+  const bk = S.book;
+  S.unsubs.entries = onSnapshot(query(collection(db, "ledger"), where("bookId", "==", bk), where("year", "==", y)), s => {
+    if (y !== S.year || bk !== S.book) return;
     S.allYear = s.docs.map(d => ({ id: d.id, ...d.data() }));
     S.loaded = true; applyBook();
-  }, e => { S.loaded = true; S.loadErr = errMsg(e); draw(); });
+  }, e => { if (bk !== S.book) return; S.loaded = true; S.loadErr = errMsg(e); draw(); });
 }
 
 /* 날짜순 정렬 + 누적 잔액 */
@@ -457,6 +478,8 @@ function computed() {
 
 function draw() {
   const main = document.getElementById("main"); if (!main) return;
+  if (!S.book && S.tab !== "members") { drawSelBar([]); const f = document.getElementById("addB"); if (f) f.classList.add("hide");
+    return main.innerHTML = `<div class="empty">볼 수 있는 장부가 없습니다.<br>관리자에게 위원회 장부 열람을 요청하세요.</div>`; }
   const c = computed();
   const sumHTML = `<div class="sum">
     <div><div class="k">전년도 이월</div><div class="v">${won(S.carry)}</div></div>
@@ -607,31 +630,47 @@ function drawSet(main) {
   });
 }
 async function saveCarry(v) {
-  try { await setDoc(doc(db, "ledgerYears", yrId(S.year)), { carry: v, updatedAt: serverTimestamp(), updatedBy: S.me.name }, { merge: true }); toast("이월금을 저장했습니다."); }
+  try { await setDoc(doc(db, "ledgerYears", yrId(S.year)), { bookId: S.book, carry: v, updatedAt: serverTimestamp(), updatedBy: S.me.name }, { merge: true }); toast("이월금을 저장했습니다."); }
   catch (e) { toast(errMsg(e), 4000); }
 }
 
 /* ----- 회원 관리 (관리자) ----- */
+function pickBooks(title, cur = []) {   // 열람할 장부 고르기
+  return new Promise(res => {
+    const m = modal(`<h3>${title}</h3><p class="meta">이 회원이 볼 수 있는 위원회 장부를 고르세요.</p>
+      <div class="list">${S.books.map(b => `<label class="item" style="justify-content:flex-start;cursor:pointer"><input type="checkbox" value="${b.id}" ${cur.includes(b.id) ? "checked" : ""} style="width:auto">${esc(b.name)}</label>`).join("")}</div>
+      <div class="row end"><button class="btn" data-close>취소</button><button class="btn primary" id="pbOk">확인</button></div>`);
+    m.querySelector("#pbOk").onclick = () => { const v = [...m.querySelectorAll("input:checked")].map(i => i.value); m.remove(); res(v); };
+    m.addEventListener("click", ev => { if (ev.target === m || ev.target.closest("[data-close]")) res(null); });
+  });
+}
 async function drawMembers(main) {
-  main.innerHTML = `<div class="meta" style="margin-bottom:8px">승인된 회원은 장부를 볼 수 있고, <b>회계 담당</b>은 기록·수정·삭제까지 할 수 있습니다.</div><div class="list" id="mList"><div class="spin"></div></div>`;
+  main.innerHTML = `<div class="meta" style="margin-bottom:8px"><b>관리자·회계 담당</b>: 모든 장부 열람, 기록·수정·삭제<br><b>회원</b>: 관리자가 허용한 위원회 장부만 열람</div><div class="list" id="mList"><div class="spin"></div></div>`;
   try {
     const s = await getDocs(collection(db, "users"));
     const ord = { pending: 0, admin: 1, member: 2, blocked: 3 };
     const us = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (ord[a.role] ?? 9) - (ord[b.role] ?? 9) || (b.treasurer === true) - (a.treasurer === true) || (a.name || "").localeCompare(b.name || "", "ko"));
     const el = document.getElementById("mList"); if (!el) return;
+    const bn = id => (S.books.find(b => b.id === id) || {}).name;
     const badge = u => u.role === "admin" ? `<span class="role admin">관리자</span>` : u.role === "pending" ? `<span class="role pending">승인 대기</span>`
-      : u.role === "blocked" ? `<span class="role blocked">차단</span>` : u.treasurer ? `<span class="role tr">회계 담당</span>` : `<span class="role member">열람</span>`;
+      : u.role === "blocked" ? `<span class="role blocked">차단</span>` : u.treasurer ? `<span class="role tr">회계 담당</span>` : `<span class="role member">회원</span>`;
+    const access = u => u.role !== "member" || u.treasurer ? (u.role === "admin" || u.treasurer ? `<div class="meta">모든 장부</div>` : "")
+      : `<div class="meta">열람: ${(u.books || []).map(bn).filter(Boolean).map(esc).join(", ") || "<span style='color:var(--danger)'>없음</span>"}</div>`;
     const btns = u => u.role === "admin" ? "" : u.role === "pending"
       ? `<button class="btn sm primary" data-a="ok" data-u="${u.id}">승인</button><button class="btn sm" data-a="no" data-u="${u.id}">거절</button>`
       : u.role === "blocked" ? `<button class="btn sm" data-a="ok" data-u="${u.id}">차단 해제</button><button class="btn sm danger" data-a="del" data-u="${u.id}">삭제</button>`
-      : `<button class="btn sm ${u.treasurer ? "" : "primary"}" data-a="${u.treasurer ? "trOff" : "trOn"}" data-u="${u.id}">${u.treasurer ? "회계 담당 해제" : "회계 담당 지정"}</button><button class="btn sm" data-a="no" data-u="${u.id}">차단</button>`;
-    el.innerHTML = us.map(u => `<div class="item"><div style="min-width:0"><b>${esc(u.name)}</b>${badge(u)}<div class="meta">${esc(u.email)}</div></div><div class="row wrap end">${btns(u)}</div></div>`).join("");
+      : `${u.treasurer ? "" : `<button class="btn sm" data-a="books" data-u="${u.id}">열람 장부</button>`}<button class="btn sm ${u.treasurer ? "" : "primary"}" data-a="${u.treasurer ? "trOff" : "trOn"}" data-u="${u.id}">${u.treasurer ? "회계 담당 해제" : "회계 담당 지정"}</button><button class="btn sm" data-a="no" data-u="${u.id}">차단</button>`;
+    el.innerHTML = us.map(u => `<div class="item"><div style="min-width:0"><b>${esc(u.name)}</b>${badge(u)}<div class="meta">${esc(u.email)}</div>${access(u)}</div><div class="row wrap end">${btns(u)}</div></div>`).join("");
     el.querySelectorAll("[data-a]").forEach(b => b.onclick = async () => {
       const id = b.dataset.u, a = b.dataset.a, u = us.find(x => x.id === id);
       try {
-        if (a === "ok") await updateDoc(doc(db, "users", id), { role: "member" });
+        if (a === "ok") {
+          const bs = await pickBooks(`${esc(u.name)} 승인`, u.books || (S.book ? [S.book] : [])); if (bs === null) return;
+          await updateDoc(doc(db, "users", id), { role: "member", books: bs });
+        }
+        else if (a === "books") { const bs = await pickBooks(`${esc(u.name)} · 열람 장부`, u.books || []); if (bs === null) return; await updateDoc(doc(db, "users", id), { books: bs }); }
         else if (a === "no") await updateDoc(doc(db, "users", id), { role: "blocked", treasurer: false });
-        else if (a === "trOn") await updateDoc(doc(db, "users", id), { treasurer: true });
+        else if (a === "trOn") { if (!await confirmBox(`${esc(u.name)}님을 회계 담당으로 지정할까요?<br><span class="muted small">모든 장부를 보고 기록·수정·삭제할 수 있습니다.</span>`, "지정")) return; await updateDoc(doc(db, "users", id), { treasurer: true }); }
         else if (a === "trOff") await updateDoc(doc(db, "users", id), { treasurer: false });
         else if (a === "del") { if (!await confirmBox(`${esc(u.name)} 회원을 삭제할까요?`, "삭제", true)) return; await deleteDoc(doc(db, "users", id)); }
         drawMembers(main);
@@ -800,7 +839,7 @@ function openEntry(e) {
     $("#eSave").disabled = true;
     try {
       const r = isNew ? doc(collection(db, "ledger")) : doc(db, "ledger", e.id);
-      if (rc.changed && rc.data) await setDoc(doc(db, "receipts", r.id), { data: rc.data, year: data.year, updatedBy: S.user.uid, updatedAt: serverTimestamp() });
+      if (rc.changed && rc.data) await setDoc(doc(db, "receipts", r.id), { data: rc.data, bookId: e.bookId || S.book, year: data.year, updatedBy: S.user.uid, updatedAt: serverTimestamp() });
       if (rc.changed && !rc.data && !isNew && e.hasReceipt) await deleteDoc(doc(db, "receipts", r.id));
       if (isNew) await setDoc(r, { ...data, bookId: S.book, createdBy: S.user.uid, createdByName: S.me.name, createdAt: serverTimestamp() });
       else await updateDoc(r, { ...data, updatedBy: S.user.uid, updatedByName: S.me.name, updatedAt: serverTimestamp() });
@@ -932,7 +971,7 @@ function openBulk(initFiles) {
       o.st = "저장 중…"; o.stCls = ""; draw();
       try {
         const r = doc(collection(db, "ledger")), f = o.f, year = +f.date.slice(0, 4);
-        await setDoc(doc(db, "receipts", r.id), { data: o.data, year, updatedBy: S.user.uid, updatedAt: serverTimestamp() });
+        await setDoc(doc(db, "receipts", r.id), { data: o.data, bookId: S.book, year, updatedBy: S.user.uid, updatedAt: serverTimestamp() });
         await setDoc(r, { type: f.type, date: f.date, year, category: f.category, desc: f.desc.trim(), amount: f.amount, method: f.method, memo: "", hasReceipt: true, rhash: o.hash || "", bookId: S.book,
           createdBy: S.user.uid, createdByName: S.me.name, createdAt: serverTimestamp() });
         o.saved = true; o.inc = false; o.st = "✓ 저장됨"; o.stCls = "ok"; ok++;
