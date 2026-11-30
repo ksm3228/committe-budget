@@ -25,7 +25,11 @@ function doGet(e) {
 function doPost(e) {
   try {
     const req = JSON.parse(e.postData.contents || '{}');
-    if (req.action === 'signup') return out(notifySignup(req.idToken));
+    if (req.action === 'signup') {
+      let r; try { r = notifySignup(req.idToken); } catch (er) { r = { ok: false, error: String(er.message || er) }; }
+      console.log('가입 알림: ' + JSON.stringify(r));   // 실행 기록에서 확인
+      return out(r);
+    }
     const user = checkUser(req.idToken);
     if (!req.image) throw new Error('사진이 없습니다.');
     if (req.image.length > 1500000) throw new Error('사진이 너무 큽니다.');
