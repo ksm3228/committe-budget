@@ -47,6 +47,11 @@ service cloud.firestore {
       allow read: if approved();
       allow write: if isTreasurer();
     }
+    // 장부(위원회) 탭
+    match /books/{id} {
+      allow read: if approved();
+      allow write: if isTreasurer();
+    }
     // 영수증 사진 (기록 id와 같은 id)
     match /receipts/{id} {
       allow read: if approved();

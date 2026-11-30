@@ -114,6 +114,17 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mu
 .imgview{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;padding:16px;cursor:zoom-out}
 .imgview img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
 .filled{animation:fl 1.2s}
+.books{display:flex;gap:6px;overflow-x:auto;padding:0 0 8px;scrollbar-width:none}
+.books::-webkit-scrollbar{display:none}
+.bchip{flex:0 0 auto;display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);background:#fff;border-radius:20px;padding:7px 14px;font-size:14px}
+.bchip.on{background:var(--text);color:#fff;border-color:var(--text);font-weight:600}
+.bchip .ed{border:0;background:none;color:inherit;opacity:.75;padding:0 0 0 6px;font-size:13px}
+.bchip.add{border-style:dashed;color:var(--muted)}
+.lrow .ck{display:none;width:18px;height:18px;border-radius:50%;border:2px solid #c5cad3;margin-right:6px;vertical-align:-3px;position:relative}
+.selmode .lrow:not(.head) .ck{display:inline-block}
+.lrow.sel{background:#eef3ff}.lrow.sel .ck{background:var(--pri);border-color:var(--pri)}
+.lrow.sel .ck::after{content:"✓";color:#fff;font-size:11px;position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.selbar{position:fixed;left:0;right:0;bottom:0;z-index:16;background:#fff;border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;gap:6px;align-items:center;justify-content:space-between;box-shadow:0 -4px 14px rgba(0,0,0,.06)}
 .modal.wide{max-width:760px}
 .bk-list{display:flex;flex-direction:column;gap:8px}
 .bk{display:flex;gap:10px;border:1px solid var(--line);border-radius:10px;padding:10px;background:#fff}
@@ -137,7 +148,7 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== 설정 ===== */
-const VERSION = "v0.8";
+const VERSION = "v0.9";
 const SITE_TITLE = "회계 장부";
 const DEFAULT_CATS = {
   in:  ["교회 예산", "회비", "후원금", "참가비", "이자", "기타 수입"],
@@ -171,8 +182,13 @@ catch (e) { db = getFirestore(fb); }
 
 const thisYear = new Date().getFullYear();
 const S = { user:null, me:null, year:thisYear, entries:[], cats:DEFAULT_CATS, carry:0, carryMemo:"", tab:"book",
-  fMonth:"all", fType:"all", fCat:"all", search:"", unsubs:{}, pendingName:null, mainReady:false };
-try { const y = +localStorage.getItem("lg_year"); if (y > 2000) S.year = y; } catch {}
+  fMonth:"all", fType:"all", fCat:"all", search:"", unsubs:{}, pendingName:null, mainReady:false,
+  book:"main", books:[], allYear:[], selMode:false, sel:new Set() };
+try { const y = +localStorage.getItem("lg_year"); if (y > 2000) S.year = y; S.book = localStorage.getItem("lg_book") || "main"; } catch {}
+// 장부(위원회) 구분: 'main' = 처음 만든 기본 장부 (예전 기록은 bookId 없음 → main)
+const bookOf = e => e.bookId || "main";
+const yrId = (y, b = S.book) => b === "main" ? String(y) : `${b}_${y}`;
+const bookName = () => (S.books.find(b => b.id === S.book) || {}).name || "기본 장부";
 const isKakao = /KAKAOTALK/i.test(navigator.userAgent);
 const amAdmin = () => S.me?.role === "admin";
 const amTreasurer = () => amAdmin() || (S.me?.role === "member" && S.me?.treasurer === true);
@@ -289,7 +305,7 @@ onAuthStateChanged(auth, async u => {
     if (!S.mainReady || prevRole !== S.me.role || prevTr !== amTreasurer()) renderMain();
   }, () => renderWaiting());
 });
-function unsubMain() { ["entries", "cfg", "yr", "pending"].forEach(unsub); }
+function unsubMain() { ["entries", "cfg", "yr", "pending", "books"].forEach(unsub); }
 
 function renderWaiting() {
   const r = S.me?.role;
@@ -314,6 +330,7 @@ function renderMain() {
       <div class="yearsel"><button id="yPrev">◀</button><b id="yLbl">${S.year}년</b><button id="yNext">▶</button></div>
       <button class="icon-btn" id="meBtn" title="내 정보"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></button>
     </div></div>
+    <div class="books" id="books"></div>
     <div class="tabs" id="tabs">${tabs.map(([k, l]) => `<button class="tab ${S.tab === k ? "on" : ""}" data-t="${k}">${l}${k === "members" ? `<span class="badge hide" id="pBadge"></span>` : ""}</button>`).join("")}</div>
   </header>
   <main id="main"></main>
@@ -328,12 +345,15 @@ function renderMain() {
     draw();
   };
   const ab = document.getElementById("addB"); if (ab) ab.onclick = () => openEntry();
-  unsub("cfg");
-  S.unsubs.cfg = onSnapshot(doc(db, "ledgerConfig", "main"), s => {
-    const c = s.exists() ? s.data().cats : null;
-    S.cats = { in: c?.in?.length ? c.in : DEFAULT_CATS.in, out: c?.out?.length ? c.out : DEFAULT_CATS.out };
-    draw();
-  }, () => {});
+  unsub("books");
+  S.unsubs.books = onSnapshot(collection(db, "books"), s => {
+    const l = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (!l.some(b => b.id === "main")) l.push({ id: "main", name: "기본 장부", order: 0 });
+    S.books = l.sort((a, b) => (a.order || 0) - (b.order || 0));
+    if (!S.books.some(b => b.id === S.book)) { S.book = S.books[0].id; listenBook(); }
+    drawBooks();
+  }, () => { S.books = [{ id: "main", name: "기본 장부", order: 0 }]; drawBooks(); });
+  listenCfg();
   if (amAdmin()) {
     unsub("pending");
     S.unsubs.pending = onSnapshot(query(collection(db, "users"), where("role", "==", "pending")), s => {
@@ -343,25 +363,87 @@ function renderMain() {
   }
   listenYear();
 }
+function drawBooks() {
+  const el = document.getElementById("books"); if (!el) return;
+  el.innerHTML = S.books.map(b => `<button class="bchip ${b.id === S.book ? "on" : ""}" data-b="${b.id}">${esc(b.name)}${b.id === S.book && amTreasurer() ? `<span class="ed" data-ed="${b.id}" title="이름 변경">✎</span>` : ""}</button>`).join("")
+    + (amTreasurer() ? `<button class="bchip add" id="bAdd">＋ 장부 추가</button>` : "");
+  el.querySelectorAll("[data-b]").forEach(c => c.onclick = ev => {
+    if (ev.target.closest("[data-ed]")) return editBook(c.dataset.b);
+    if (c.dataset.b !== S.book) switchBook(c.dataset.b);
+  });
+  const a = document.getElementById("bAdd"); if (a) a.onclick = () => editBook(null);
+  document.title = S.books.length > 1 ? `${bookName()} · ${SITE_TITLE}` : SITE_TITLE;
+}
+function switchBook(id) {
+  S.book = id; S.fMonth = "all"; S.fCat = "all"; S.search = ""; S.selMode = false; S.sel.clear();
+  try { localStorage.setItem("lg_book", id); } catch {}
+  drawBooks(); listenBook();
+}
+function listenBook() { listenCfg(); listenYr(); applyBook(); }
+function listenCfg() {
+  unsub("cfg");
+  const b = S.book;
+  S.unsubs.cfg = onSnapshot(doc(db, "ledgerConfig", b), s => {
+    if (b !== S.book) return;
+    const c = s.exists() ? s.data().cats : null;
+    S.cats = { in: c?.in?.length ? c.in : DEFAULT_CATS.in, out: c?.out?.length ? c.out : DEFAULT_CATS.out };
+    draw();
+  }, () => {});
+}
+function applyBook() { S.entries = S.allYear.filter(e => bookOf(e) === S.book); draw(); }
+function editBook(id) {
+  const b = id ? S.books.find(x => x.id === id) : null;
+  const m = modal(`<h3>${b ? "장부 이름 변경" : "장부 추가"}</h3>
+    <input id="bkNm" value="${esc(b?.name || "")}" placeholder="예: 가정상담위원회">
+    <div class="err" id="bkE"></div>
+    <div class="row between">${b && b.id !== "main" ? `<button class="btn danger" id="bkDel">삭제</button>` : "<span></span>"}
+      <div class="row"><button class="btn" data-close>취소</button><button class="btn primary" id="bkOk">저장</button></div></div>`);
+  const i = m.querySelector("#bkNm"); setTimeout(() => i.focus(), 50);
+  const save = async () => {
+    const n = i.value.trim(); if (!n) return;
+    if (S.books.some(x => x.name === n && x.id !== id)) return m.querySelector("#bkE").textContent = "같은 이름의 장부가 있습니다.";
+    try {
+      if (b) await setDoc(doc(db, "books", b.id), { name: n, order: b.order || 0, updatedAt: serverTimestamp() }, { merge: true });
+      else { const r = doc(collection(db, "books")); await setDoc(r, { name: n, order: Date.now(), createdAt: serverTimestamp(), createdBy: S.me.name }); m.remove(); return switchBook(r.id); }
+      m.remove();
+    } catch (er) { m.querySelector("#bkE").textContent = errMsg(er); }
+  };
+  m.querySelector("#bkOk").onclick = save;
+  i.onkeydown = ev => { if (ev.key === "Enter") save(); };
+  const d = m.querySelector("#bkDel");
+  if (d) d.onclick = async () => {
+    try {
+      const q = await getDocs(query(collection(db, "ledger"), where("bookId", "==", b.id)));
+      if (!q.empty) return m.querySelector("#bkE").textContent = `기록이 ${q.size}건 있어 삭제할 수 없습니다. 기록을 먼저 지워 주세요.`;
+      if (!await confirmBox(`'${esc(b.name)}' 장부를 삭제할까요?`, "삭제", true)) return;
+      await deleteDoc(doc(db, "books", b.id)); deleteDoc(doc(db, "ledgerConfig", b.id)).catch(() => {});
+      m.remove(); switchBook("main");
+    } catch (er) { m.querySelector("#bkE").textContent = errMsg(er); }
+  };
+}
 function setYear(y) {
   S.year = y; S.fMonth = "all"; S.fCat = "all";
   try { localStorage.setItem("lg_year", y); } catch {}
   document.getElementById("yLbl").textContent = y + "년";
   listenYear();
 }
-function listenYear() {
-  unsub("entries"); unsub("yr");
-  S.entries = []; S.carry = 0; S.carryMemo = ""; S.loaded = false;
-  draw();
-  const y = S.year;
-  S.unsubs.yr = onSnapshot(doc(db, "ledgerYears", String(y)), s => {
-    if (y !== S.year) return;
+function listenYr() {
+  unsub("yr"); S.carry = 0; S.carryMemo = "";
+  const y = S.year, b = S.book;
+  S.unsubs.yr = onSnapshot(doc(db, "ledgerYears", yrId(y, b)), s => {
+    if (y !== S.year || b !== S.book) return;
     S.carry = s.exists() ? (s.data().carry || 0) : 0; S.carryMemo = s.exists() ? (s.data().memo || "") : ""; draw();
   }, () => {});
+}
+function listenYear() {
+  unsub("entries");
+  S.allYear = []; S.entries = []; S.loaded = false; S.selMode = false; S.sel.clear();
+  listenYr(); draw();
+  const y = S.year;
   S.unsubs.entries = onSnapshot(query(collection(db, "ledger"), where("year", "==", y)), s => {
     if (y !== S.year) return;
-    S.entries = s.docs.map(d => ({ id: d.id, ...d.data() }));
-    S.loaded = true; draw();
+    S.allYear = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    S.loaded = true; applyBook();
   }, e => { S.loaded = true; S.loadErr = errMsg(e); draw(); });
 }
 
@@ -381,6 +463,7 @@ function draw() {
     <div><div class="k">수입 합계</div><div class="v in">${won(c.tin)}</div></div>
     <div><div class="k">지출 합계</div><div class="v out">${won(c.tout)}</div></div>
     <div><div class="k">현재 잔액</div><div class="v">${won(c.bal)}</div></div></div>`;
+  if (S.tab !== "book") drawSelBar([]);
   if (S.tab === "book") return drawBook(main, c, sumHTML);
   if (S.tab === "month") return drawMonth(main, c, sumHTML);
   if (S.tab === "cat") return drawCat(main, c, sumHTML);
@@ -403,8 +486,8 @@ function drawBook(main, c, sumHTML) {
   rows.forEach(e => {
     const m = +e.date.slice(5, 7);
     if (m !== lastM) { body += `<div class="mhead">${m}월</div>`; lastM = m; }
-    body += `<div class="lrow click" data-id="${e.id}">
-      <div class="d">${mdOf(e.date)}</div>
+    body += `<div class="lrow click ${S.sel.has(e.id) ? "sel" : ""}" data-id="${e.id}">
+      <div class="d"><span class="ck"></span>${mdOf(e.date)}</div>
       <div class="tg"><span class="tag ${e.type}">${e.type === "in" ? "수입" : "지출"}</span></div>
       <div class="desc"><div class="t">${esc(e.desc || e.category)}${e.hasReceipt ? `<span class="ic" title="영수증">🧾</span>` : ""}</div><div class="c">${esc(e.category)}${e.method ? " · " + esc(e.method) : ""}${e.memo ? " · " + esc(e.memo) : ""}</div></div>
       <div class="amt ${e.type}">${e.type === "in" ? "+" : "−"}${won(e.amount)}</div>
@@ -416,11 +499,11 @@ function drawBook(main, c, sumHTML) {
       <select id="fT"><option value="all">수입·지출</option><option value="in" ${S.fType === "in" ? "selected" : ""}>수입</option><option value="out" ${S.fType === "out" ? "selected" : ""}>지출</option></select>
       <select id="fC"><option value="all">전체 계정</option>${allCats.map(k => `<option ${S.fCat === k ? "selected" : ""}>${esc(k)}</option>`).join("")}</select>
       <input id="fQ" placeholder="내용 검색" value="${esc(S.search)}">
-      ${amTreasurer() ? `<button class="btn sm" id="bulkB">🧾 영수증 여러 장</button>` : ""}<button class="btn sm" id="csvB">엑셀(CSV)</button>
+      ${amTreasurer() ? `<button class="btn sm" id="bulkB">🧾 영수증 여러 장</button><button class="btn sm" id="selB">${S.selMode ? "선택 취소" : "선택"}</button>` : ""}<button class="btn sm" id="csvB">엑셀(CSV)</button>
     </div>
     ${filtered ? `<div class="meta" style="margin:0 2px 8px">검색 결과 ${rows.length}건 · 수입 ${won(fin)} · 지출 ${won(fout)}</div>` : ""}
     ${S.loadErr ? `<div class="warn">${esc(S.loadErr)}</div>` : !S.loaded ? `<div class="empty"><div class="spin"></div></div>`
-      : rows.length ? `<div class="ledger"><div class="lrow head"><div>날짜</div><div class="tg">구분</div><div>내용</div><div class="amt">금액</div><div class="bal">잔액</div></div>${body}</div>`
+      : rows.length ? `<div class="ledger ${S.selMode ? "selmode" : ""}"><div class="lrow head"><div>날짜</div><div class="tg">구분</div><div>내용</div><div class="amt">금액</div><div class="bal">잔액</div></div>${body}</div>`
       : `<div class="empty">${filtered ? "조건에 맞는 기록이 없습니다." : `${S.year}년 기록이 없습니다.${amTreasurer() ? "<br>오른쪽 아래 ＋ 기록으로 추가하세요." : ""}`}</div>`}`;
   const $ = id => document.getElementById(id);
   $("fM").onchange = e => { S.fMonth = e.target.value; draw(); };
@@ -429,7 +512,37 @@ function drawBook(main, c, sumHTML) {
   $("fQ").oninput = e => { S.search = e.target.value; clearTimeout(S._qt); S._qt = setTimeout(() => { draw(); const i = $("fQ"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
   $("csvB").onclick = () => exportCSV(rows);
   const bk = $("bulkB"); if (bk) bk.onclick = openBulk;
-  main.querySelectorAll(".lrow.click").forEach(r => r.onclick = () => { const x = S.entries.find(y => y.id === r.dataset.id); if (x) amTreasurer() ? openEntry(x) : openView(x); });
+  main.querySelectorAll(".lrow.click").forEach(r => r.onclick = () => {
+    const x = S.entries.find(y => y.id === r.dataset.id); if (!x) return;
+    if (S.selMode) { S.sel.has(x.id) ? S.sel.delete(x.id) : S.sel.add(x.id); r.classList.toggle("sel", S.sel.has(x.id)); return drawSelBar(rows); }
+    amTreasurer() ? openEntry(x) : openView(x);
+  });
+  const sb = $("selB"); if (sb) sb.onclick = () => { S.selMode = !S.selMode; S.sel.clear(); draw(); };
+  drawSelBar(rows);
+}
+function drawSelBar(rows) {
+  let bar = document.getElementById("selBar");
+  const fab = document.getElementById("addB");
+  if (!S.selMode || S.tab !== "book") { if (bar) bar.remove(); if (fab) fab.classList.remove("hide"); return; }
+  if (fab) fab.classList.add("hide");
+  if (!bar) { bar = document.createElement("div"); bar.id = "selBar"; bar.className = "selbar"; document.body.appendChild(bar); }
+  const picked = S.entries.filter(e => S.sel.has(e.id));
+  bar.innerHTML = `<span class="small"><b>${picked.length}건</b> 선택</span>
+    <div class="row"><button class="btn sm" id="sAll">${rows.length && rows.every(e => S.sel.has(e.id)) ? "전체 해제" : "보이는 것 전체"}</button><button class="btn sm" id="sCancel">취소</button><button class="btn sm danger" id="sDel" ${picked.length ? "" : "disabled"}>삭제</button></div>`;
+  bar.querySelector("#sAll").onclick = () => { const all = rows.every(e => S.sel.has(e.id)); rows.forEach(e => all ? S.sel.delete(e.id) : S.sel.add(e.id)); draw(); };
+  bar.querySelector("#sCancel").onclick = () => { S.selMode = false; S.sel.clear(); draw(); };
+  bar.querySelector("#sDel").onclick = async () => {
+    const sum = picked.reduce((a, e) => a + e.amount, 0);
+    if (!await confirmBox(`선택한 <b>${picked.length}건</b>(금액 합 ${won(sum)}원)을 삭제할까요?<br><span class="muted small">영수증 사진도 함께 지워지며 되돌릴 수 없습니다.</span>`, "삭제", true)) return;
+    try {
+      for (let i = 0; i < picked.length; i += 200) {
+        const b = writeBatch(db);
+        picked.slice(i, i + 200).forEach(e => { b.delete(doc(db, "ledger", e.id)); if (e.hasReceipt) b.delete(doc(db, "receipts", e.id)); });
+        await b.commit();
+      }
+      toast(`${picked.length}건 삭제했습니다.`); S.selMode = false; S.sel.clear(); draw();
+    } catch (er) { toast(errMsg(er), 4000); }
+  };
 }
 
 /* ----- 월별 요약 ----- */
@@ -458,7 +571,7 @@ function drawCat(main, c, sumHTML) {
 function drawSet(main) {
   const chips = type => S.cats[type].map((k, i) => `<span class="cchip">${esc(k)}<button data-del="${type}:${i}" title="삭제">×</button></span>`).join("");
   main.innerHTML = `
-    <div class="panel"><b>${S.year}년 전년도 이월금</b>
+    <div class="panel"><b>${esc(bookName())} · ${S.year}년 전년도 이월금</b>
       <div class="meta" style="margin:4px 0 8px">${S.year - 1}년 말 잔액을 이 해의 시작 잔액으로 씁니다.</div>
       <div class="row"><input id="carryIn" inputmode="numeric" value="${won(S.carry)}"><button class="btn primary" id="carryB">저장</button></div>
       <div class="row" style="margin-top:8px"><button class="btn sm" id="carryAuto">${S.year - 1}년 잔액 불러오기</button></div>
@@ -475,13 +588,13 @@ function drawSet(main) {
   $("carryAuto").onclick = async () => {
     try {
       const py = S.year - 1;
-      const [ys, es] = await Promise.all([getDoc(doc(db, "ledgerYears", String(py))), getDocs(query(collection(db, "ledger"), where("year", "==", py)))]);
+      const [ys, es] = await Promise.all([getDoc(doc(db, "ledgerYears", yrId(py))), getDocs(query(collection(db, "ledger"), where("year", "==", py)))]);
       let b = ys.exists() ? (ys.data().carry || 0) : 0;
-      es.forEach(d => { const e = d.data(); b += e.type === "in" ? e.amount : -e.amount; });
+      es.forEach(d => { const e = d.data(); if (bookOf(e) === S.book) b += e.type === "in" ? e.amount : -e.amount; });
       if (await confirmBox(`${py}년 말 잔액 <b>${won(b)}원</b>을 ${S.year}년 이월금으로 저장할까요?`, "저장")) saveCarry(b);
     } catch (e) { toast(errMsg(e), 4000); }
   };
-  const saveCats = async cats => { try { await setDoc(doc(db, "ledgerConfig", "main"), { cats, updatedAt: serverTimestamp(), updatedBy: S.me.name }, { merge: true }); } catch (e) { toast(errMsg(e), 4000); } };
+  const saveCats = async cats => { try { await setDoc(doc(db, "ledgerConfig", S.book), { cats, updatedAt: serverTimestamp(), updatedBy: S.me.name }, { merge: true }); } catch (e) { toast(errMsg(e), 4000); } };
   const add = (type, inp) => { const v = $(inp).value.trim(); if (!v) return; if (S.cats[type].includes(v)) return toast("이미 있는 계정입니다."); saveCats({ ...S.cats, [type]: [...S.cats[type], v] }); };
   $("ciB").onclick = () => add("in", "ciIn");
   $("coB").onclick = () => add("out", "coIn");
@@ -494,7 +607,7 @@ function drawSet(main) {
   });
 }
 async function saveCarry(v) {
-  try { await setDoc(doc(db, "ledgerYears", String(S.year)), { carry: v, updatedAt: serverTimestamp(), updatedBy: S.me.name }, { merge: true }); toast("이월금을 저장했습니다."); }
+  try { await setDoc(doc(db, "ledgerYears", yrId(S.year)), { carry: v, updatedAt: serverTimestamp(), updatedBy: S.me.name }, { merge: true }); toast("이월금을 저장했습니다."); }
   catch (e) { toast(errMsg(e), 4000); }
 }
 
@@ -586,7 +699,7 @@ function openEntry(e) {
   e = e || { type: "out", date: S.year === thisYear ? today() : `${S.year}-01-01`, category: "", desc: "", amount: 0, method: METHODS[0], memo: "" };
   let type = e.type;
   const rc = { data: null, changed: false, hash: e.rhash || "" };
-  const m = modal(`<h3>${isNew ? "기록 추가" : "기록 수정"}</h3>
+  const m = modal(`<h3>${isNew ? "기록 추가" : "기록 수정"} <span class="muted small">· ${esc(bookName())}</span></h3>
     <div class="rcpt" id="rcBox">
       <div id="rcEmpty" class="row wrap"><button class="btn" id="rcAdd">📷 영수증 첨부</button><span class="meta">사진 선택 · 끌어다 놓기 · 캡처 후 붙여넣기(⌘V)${aiOn() ? "<br>첨부하면 자동으로 읽어서 입력합니다" : ""}</span></div>
       <div id="rcHas" class="rc-has hide"><img id="rcImg" alt="영수증"><div class="rc-side">
@@ -689,7 +802,7 @@ function openEntry(e) {
       const r = isNew ? doc(collection(db, "ledger")) : doc(db, "ledger", e.id);
       if (rc.changed && rc.data) await setDoc(doc(db, "receipts", r.id), { data: rc.data, year: data.year, updatedBy: S.user.uid, updatedAt: serverTimestamp() });
       if (rc.changed && !rc.data && !isNew && e.hasReceipt) await deleteDoc(doc(db, "receipts", r.id));
-      if (isNew) await setDoc(r, { ...data, createdBy: S.user.uid, createdByName: S.me.name, createdAt: serverTimestamp() });
+      if (isNew) await setDoc(r, { ...data, bookId: S.book, createdBy: S.user.uid, createdByName: S.me.name, createdAt: serverTimestamp() });
       else await updateDoc(r, { ...data, updatedBy: S.user.uid, updatedByName: S.me.name, updatedAt: serverTimestamp() });
       document.removeEventListener("paste", onPaste); m.remove();
       toast(data.year !== S.year ? `${data.year}년 장부에 저장했습니다.` : "저장했습니다.");
@@ -710,7 +823,7 @@ function openEntry(e) {
 function openBulk(initFiles) {
   const items = [];   // {id, file, data, st, stCls, inc, f:{type,date,amount,category,desc,method}}
   let busy = 0, seq = 0;
-  const m = modal(`<h3>영수증 여러 장 입력</h3>
+  const m = modal(`<h3>영수증 여러 장 입력 <span class="muted small">· ${esc(bookName())}</span></h3>
     <div class="rcpt" id="bkDrop"><div class="row wrap"><button class="btn" id="bkAdd">📷 사진 고르기</button>
       <span class="meta">여러 장 선택 · 끌어다 놓기 · 붙여넣기(⌘V)${aiOn() ? "<br>자동으로 읽어 채운 뒤, 확인하고 한 번에 저장합니다" : ""}</span></div>
       <input type="file" id="bkFile" accept="image/*" multiple hidden></div>
@@ -820,7 +933,7 @@ function openBulk(initFiles) {
       try {
         const r = doc(collection(db, "ledger")), f = o.f, year = +f.date.slice(0, 4);
         await setDoc(doc(db, "receipts", r.id), { data: o.data, year, updatedBy: S.user.uid, updatedAt: serverTimestamp() });
-        await setDoc(r, { type: f.type, date: f.date, year, category: f.category, desc: f.desc.trim(), amount: f.amount, method: f.method, memo: "", hasReceipt: true, rhash: o.hash || "",
+        await setDoc(r, { type: f.type, date: f.date, year, category: f.category, desc: f.desc.trim(), amount: f.amount, method: f.method, memo: "", hasReceipt: true, rhash: o.hash || "", bookId: S.book,
           createdBy: S.user.uid, createdByName: S.me.name, createdAt: serverTimestamp() });
         o.saved = true; o.inc = false; o.st = "✓ 저장됨"; o.stCls = "ok"; ok++;
       } catch (er) { o.st = "저장 실패: " + errMsg(er); o.stCls = "bad"; fail++; }
@@ -838,7 +951,7 @@ function exportCSV(rows) {
   lines.push([`${S.year}-01-01`, "", "", "전년도 이월", "", "", S.carry, "", "", "", ""].map(q).join(","));
   rows.forEach(e => lines.push([e.date, e.type === "in" ? "수입" : "지출", e.category, e.desc, e.type === "in" ? e.amount : "", e.type === "out" ? e.amount : "", e._bal, e.method, e.memo, e.createdByName, e.hasReceipt ? "있음" : ""].map(q).join(",")));
   const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `회계장부_${S.year}.csv`;
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${bookName()}_${S.year}.csv`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
