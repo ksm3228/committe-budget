@@ -125,14 +125,14 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== 설정 ===== */
-const VERSION = "v0.5";
+const VERSION = "v0.6";
 const SITE_TITLE = "회계 장부";
 const DEFAULT_CATS = {
   in:  ["교회 예산", "회비", "후원금", "참가비", "이자", "기타 수입"],
   out: ["행사비", "강사비", "식비·다과", "인쇄·자료", "선물·경조사", "교통비", "기타 지출"]
 };
 const METHODS = ["계좌이체", "현금", "카드", "기타"];
-const GAS_URL = "YOUR_GAS_URL";   // 영수증 AI 읽기용 Apps Script 웹 앱 주소
+const GAS_URL = "https://script.google.com/macros/s/AKfycbxq4x9oKFnPN8Cho2ubgUMW2ApKDco-pH_jJpDC4iMp82lIxn8zPrGihjV6kKKq8kiB/exec";   // 영수증 AI 읽기용 Apps Script 웹 앱 주소
 const aiOn = () => !GAS_URL.startsWith("YOUR");
 const firebaseConfig = {
   apiKey: "AIzaSyC0-DoZOQNDIA8K09p5MgzebtjXLmMC-bA",
