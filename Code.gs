@@ -18,6 +18,7 @@ const HOURLY_LIMIT = 60;              // 회원 1명당 1시간 최대 횟수
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.kakao === 'login') return kakaoLoginPage();
+  if (p.diag) return out({ kakao: !!prop('KAKAO_REFRESH'), recent: JSON.parse(prop('DIAG') || '[]') });
   if (p.code || p.error) return kakaoCallback(p);
   return out({ ok: true, msg: '회계 장부 서버', kakao: !!prop('KAKAO_REFRESH') });
 }
@@ -27,7 +28,7 @@ function doPost(e) {
     const req = JSON.parse(e.postData.contents || '{}');
     if (req.action === 'signup') {
       let r; try { r = notifySignup(req.idToken); } catch (er) { r = { ok: false, error: String(er.message || er) }; }
-      console.log('가입 알림: ' + JSON.stringify(r));   // 실행 기록에서 확인
+      saveDiag(r);   // ?diag=1 로 확인
       return out(r);
     }
     const user = checkUser(req.idToken);
@@ -127,6 +128,16 @@ function tokenUid(idToken) {
   const uid = j.users && j.users[0] && j.users[0].localId;
   if (!uid) throw new Error('로그인 정보가 올바르지 않습니다.');
   return uid;
+}
+
+/* 최근 가입 알림 결과 10건 (이름·이메일 없이) */
+function saveDiag(r) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const l = JSON.parse(props.getProperty('DIAG') || '[]');
+    l.unshift({ t: Utilities.formatDate(new Date(), 'Asia/Seoul', 'MM-dd HH:mm:ss'), r: r });
+    props.setProperty('DIAG', JSON.stringify(l.slice(0, 10)));
+  } catch (e) {}
 }
 
 /* ===== 카카오톡 나에게 보내기 ===== */
