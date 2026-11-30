@@ -137,7 +137,7 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== 설정 ===== */
-const VERSION = "v0.7";
+const VERSION = "v0.8";
 const SITE_TITLE = "회계 장부";
 const DEFAULT_CATS = {
   in:  ["교회 예산", "회비", "후원금", "참가비", "이자", "기타 수입"],
@@ -545,6 +545,17 @@ async function compressImage(file) {   // 긴 변 1400px JPEG, Firestore 문서 
   return out;
 }
 async function getReceipt(id) { try { const s = await getDoc(doc(db, "receipts", id)); return s.exists() ? s.data().data : null; } catch { return null; } }
+async function fileHash(file) {
+  try { const b = await crypto.subtle.digest("SHA-256", await file.arrayBuffer()); return [...new Uint8Array(b)].slice(0, 12).map(x => x.toString(16).padStart(2, "0")).join(""); }
+  catch { return ""; }
+}
+async function findByHash(h) {   // 같은 영수증 사진이 이미 저장됐는지 (모든 연도)
+  if (!h) return null;
+  const c = S.entries.find(e => e.rhash === h); if (c) return c;
+  try { const q = await getDocs(query(collection(db, "ledger"), where("rhash", "==", h))); return q.empty ? null : { id: q.docs[0].id, ...q.docs[0].data() }; }
+  catch { return null; }
+}
+const sameDateAmt = (date, amount, exceptId) => S.entries.find(e => e.id !== exceptId && e.date === date && e.amount === amount);
 function showImage(src) { const v = document.createElement("div"); v.className = "imgview"; v.innerHTML = `<img src="${src}">`; v.onclick = () => v.remove(); document.body.appendChild(v); }
 async function readReceiptAI(dataUrl) {
   const idToken = await auth.currentUser.getIdToken();
@@ -574,7 +585,7 @@ function openEntry(e) {
   const isNew = !e;
   e = e || { type: "out", date: S.year === thisYear ? today() : `${S.year}-01-01`, category: "", desc: "", amount: 0, method: METHODS[0], memo: "" };
   let type = e.type;
-  const rc = { data: null, changed: false };
+  const rc = { data: null, changed: false, hash: e.rhash || "" };
   const m = modal(`<h3>${isNew ? "기록 추가" : "기록 수정"}</h3>
     <div class="rcpt" id="rcBox">
       <div id="rcEmpty" class="row wrap"><button class="btn" id="rcAdd">📷 영수증 첨부</button><span class="meta">사진 선택 · 끌어다 놓기 · 캡처 후 붙여넣기(⌘V)${aiOn() ? "<br>첨부하면 자동으로 읽어서 입력합니다" : ""}</span></div>
@@ -582,7 +593,7 @@ function openEntry(e) {
         <div class="rc-msg" id="rcMsg"></div>
         <div class="row wrap">${aiOn() ? `<button class="btn sm" id="rcAi">다시 읽기</button>` : ""}<button class="btn sm" id="rcChg">바꾸기</button><button class="btn sm" id="rcRm">빼기</button></div>
       </div></div>
-      <input type="file" id="rcFile" accept="image/*" hidden>
+      <input type="file" id="rcFile" accept="image/*" multiple hidden>
     </div>
     <div class="seg"><button data-ty="in" class="in">수입</button><button data-ty="out" class="out">지출</button></div>
     <div class="grid2"><label class="f">날짜<input type="date" id="eD" value="${e.date}"></label>
@@ -630,25 +641,34 @@ function openEntry(e) {
     } catch (er) { msg("자동 입력 실패: " + esc(er.message || er) + "<br>직접 입력해 주세요.", "bad"); }
     if (ab) ab.disabled = false;
   };
+  const takeFiles = list => {
+    const fs = [...(list || [])].filter(f => f.type.startsWith("image/"));
+    if (!fs.length) return toast("사진 파일만 첨부할 수 있습니다.");
+    if (fs.length > 1) { document.removeEventListener("paste", onPaste); m.remove(); return openBulk(fs); }
+    takeFile(fs[0]);
+  };
   const takeFile = async f => {
     if (!f || !f.type.startsWith("image/")) return toast("사진 파일만 첨부할 수 있습니다.");
+    const h = await fileHash(f);
+    const dup = await findByHash(h);
+    if (dup && dup.id !== e.id && !await confirmBox(`⚠ 이미 저장된 영수증입니다.<br><b>${dup.date} ${esc(dup.desc || dup.category)} ${won(dup.amount)}원</b><br>그래도 첨부할까요?`, "첨부")) return;
     msg(`<span class="spin"></span>사진 준비 중…`); $("#rcHas").classList.remove("hide"); $("#rcEmpty").classList.add("hide");
-    try { const d = await compressImage(f); rc.changed = true; showRc(d); msg(aiOn() ? "" : "첨부했습니다."); runAI(); }
+    try { const d = await compressImage(f); rc.changed = true; rc.hash = h; showRc(d); msg(aiOn() ? "" : "첨부했습니다."); runAI(); }
     catch (er) { showRc(rc.data); msg("사진을 열 수 없습니다.", "bad"); }
   };
   $("#rcAdd").onclick = $("#rcChg").onclick = () => $("#rcFile").click();
-  $("#rcFile").onchange = ev => { takeFile(ev.target.files[0]); ev.target.value = ""; };
+  $("#rcFile").onchange = ev => { takeFiles(ev.target.files); ev.target.value = ""; };
   $("#rcRm").onclick = () => { rc.changed = true; showRc(null); };
   $("#rcImg").onclick = () => rc.data && showImage(rc.data);
   const ai = $("#rcAi"); if (ai) ai.onclick = runAI;
   const box = $("#rcBox");
   box.ondragover = ev => { ev.preventDefault(); box.classList.add("drag"); };
   box.ondragleave = () => box.classList.remove("drag");
-  box.ondrop = ev => { ev.preventDefault(); box.classList.remove("drag"); takeFile(ev.dataTransfer.files[0]); };
+  box.ondrop = ev => { ev.preventDefault(); box.classList.remove("drag"); takeFiles(ev.dataTransfer.files); };
   const onPaste = ev => {
     if (!document.body.contains(m)) return document.removeEventListener("paste", onPaste);
-    const it = [...(ev.clipboardData?.items || [])].find(i => i.type.startsWith("image/"));
-    if (it) { ev.preventDefault(); takeFile(it.getAsFile()); }
+    const fs = [...(ev.clipboardData?.items || [])].filter(i => i.type.startsWith("image/")).map(i => i.getAsFile());
+    if (fs.length) { ev.preventDefault(); takeFiles(fs); }
   };
   document.addEventListener("paste", onPaste);
   if (!isNew && e.hasReceipt) {
@@ -661,7 +681,9 @@ function openEntry(e) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return $("#eErr").textContent = "날짜를 입력하세요.";
     if (amount <= 0) return $("#eErr").textContent = "금액을 입력하세요.";
     const data = { type, date, year: +date.slice(0, 4), category: $("#eC").value, desc: $("#eT").value.trim(), amount, method: $("#eMth").value, memo: $("#eMemo").value.trim(),
-      hasReceipt: rc.changed ? !!rc.data : !!e.hasReceipt };
+      hasReceipt: rc.changed ? !!rc.data : !!e.hasReceipt, rhash: rc.changed ? (rc.data ? rc.hash : "") : (e.rhash || "") };
+    const sd = sameDateAmt(date, amount, e.id);
+    if (sd && !await confirmBox(`⚠ 같은 날짜·금액 기록이 이미 있습니다.<br><b>${sd.date} ${esc(sd.desc || sd.category)} ${won(sd.amount)}원</b><br>중복이 아니면 저장하세요.`, "그래도 저장")) return;
     $("#eSave").disabled = true;
     try {
       const r = isNew ? doc(collection(db, "ledger")) : doc(db, "ledger", e.id);
@@ -685,7 +707,7 @@ function openEntry(e) {
 }
 
 /* ===== 영수증 여러 장 한 번에 ===== */
-function openBulk() {
+function openBulk(initFiles) {
   const items = [];   // {id, file, data, st, stCls, inc, f:{type,date,amount,category,desc,method}}
   let busy = 0, seq = 0;
   const m = modal(`<h3>영수증 여러 장 입력</h3>
@@ -700,6 +722,7 @@ function openBulk() {
   const $ = s => m.querySelector(s);
   const catOpts = (t, cur) => { const l = [...S.cats[t]]; if (cur && !l.includes(cur)) l.push(cur); return l.map(k => `<option ${k === cur ? "selected" : ""}>${esc(k)}</option>`).join(""); };
   const isDup = f => S.entries.some(e => e.date === f.date && e.amount === f.amount) || items.some(o => o.f !== f && o.inc && o.f.date === f.date && o.f.amount === f.amount && o.done);
+  const markDup = (o, t) => { o.inc = false; o.st = "⚠ " + t; o.stCls = "dup"; };
   const draw = () => {
     const list = $("#bkList"); if (!list) return;
     list.innerHTML = items.map(o => `<div class="bk ${o.inc ? "" : "off"}" data-i="${o.id}">
@@ -743,7 +766,8 @@ function openBulk() {
           o.f.desc = d.desc || d.store || "";
           if (METHODS.includes(d.method)) o.f.method = d.method;
           o.done = true;
-          if (isDup(o.f)) { o.inc = false; o.st = "⚠ 중복 의심 (같은 날짜·금액 기록 있음)"; o.stCls = "dup"; }
+          if (o.dupHash) markDup(o, "이미 저장된 영수증 (" + o.dupHash + ")");
+          else if (isDup(o.f)) markDup(o, "중복 의심 (같은 날짜·금액 기록 있음)");
           else { o.st = "읽기 완료"; o.stCls = "ok"; }
         } catch (er) { o.done = true; o.st = "읽기 실패 — 직접 입력하세요 (" + esc(er.message || er) + ")"; o.stCls = "bad"; }
         busy--; draw(); pump();
@@ -758,7 +782,13 @@ function openBulk() {
       const o = { id: ++seq, data: null, inc: true, done: false, st: "사진 준비 중…", stCls: "",
         f: { type: "out", date: S.year === thisYear ? today() : `${S.year}-01-01`, amount: 0, category: S.cats.out[0], desc: "", method: METHODS[0] } };
       items.push(o); draw();
-      try { o.data = await compressImage(f); o.st = aiOn() ? "읽기 대기 중…" : "사진 첨부됨 — 직접 입력하세요"; if (aiOn()) queue.push(o); }
+      try {
+        o.hash = await fileHash(f);
+        if (o.hash && items.some(x => x !== o && x.hash === o.hash)) { o.inc = false; o.done = true; o.st = "⚠ 같은 사진을 두 번 넣었습니다"; o.stCls = "dup"; draw(); continue; }
+        const dh = await findByHash(o.hash); if (dh) o.dupHash = `${dh.date} ${won(dh.amount)}원`;
+        o.data = await compressImage(f); o.st = aiOn() ? "읽기 대기 중…" : "사진 첨부됨 — 직접 입력하세요"; if (aiOn()) queue.push(o);
+        else if (o.dupHash) markDup(o, "이미 저장된 영수증 (" + o.dupHash + ")");
+      }
       catch { o.inc = false; o.st = "사진을 열 수 없습니다"; o.stCls = "bad"; }
       draw();
     }
@@ -776,6 +806,7 @@ function openBulk() {
     if (fs.length) { ev.preventDefault(); addFiles(fs); }
   };
   document.addEventListener("paste", onPaste);
+  if (initFiles && initFiles.length) addFiles(initFiles);
   $("#bkSave").onclick = async () => {
     const todo = items.filter(o => o.inc && o.data && o.f.amount > 0 && !o.saved);
     const bad = todo.filter(o => !/^\d{4}-\d{2}-\d{2}$/.test(o.f.date));
@@ -789,7 +820,7 @@ function openBulk() {
       try {
         const r = doc(collection(db, "ledger")), f = o.f, year = +f.date.slice(0, 4);
         await setDoc(doc(db, "receipts", r.id), { data: o.data, year, updatedBy: S.user.uid, updatedAt: serverTimestamp() });
-        await setDoc(r, { type: f.type, date: f.date, year, category: f.category, desc: f.desc.trim(), amount: f.amount, method: f.method, memo: "", hasReceipt: true,
+        await setDoc(r, { type: f.type, date: f.date, year, category: f.category, desc: f.desc.trim(), amount: f.amount, method: f.method, memo: "", hasReceipt: true, rhash: o.hash || "",
           createdBy: S.user.uid, createdByName: S.me.name, createdAt: serverTimestamp() });
         o.saved = true; o.inc = false; o.st = "✓ 저장됨"; o.stCls = "ok"; ok++;
       } catch (er) { o.st = "저장 실패: " + errMsg(er); o.stCls = "bad"; fail++; }
