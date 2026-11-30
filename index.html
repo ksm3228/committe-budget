@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>가정상담위 회계 장부</title>
+<title>회계 장부</title>
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin>
@@ -103,6 +103,18 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mu
 .spin{width:28px;height:28px;border:3px solid #ddd;border-top-color:var(--pri);border-radius:50%;animation:sp 1s linear infinite;margin:0 auto}
 @keyframes sp{to{transform:rotate(360deg)}}
 .meta{font-size:12px;color:var(--muted);line-height:1.5}
+.rcpt{border:1px dashed #cfd4dc;border-radius:12px;padding:10px;background:#fafbfc}
+.rcpt.drag{border-color:var(--pri);background:#f2f6ff}
+.rc-has{display:flex;gap:10px;align-items:flex-start}
+.rc-has img{width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:zoom-in;flex:0 0 auto;background:#eee}
+.rc-side{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.rc-msg{font-size:13px;color:var(--muted)}.rc-msg.ok{color:var(--ok)}.rc-msg.bad{color:var(--danger)}
+.rc-msg .spin{width:14px;height:14px;border-width:2px;display:inline-block;vertical-align:-2px;margin:0 6px 0 0}
+.ic{font-size:12px;margin-left:4px}
+.imgview{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;padding:16px;cursor:zoom-out}
+.imgview img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
+.filled{animation:fl 1.2s}
+@keyframes fl{0%{background:#fff3c4}100%{background:#fff}}
 </style>
 </head>
 <body>
@@ -113,13 +125,15 @@ import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signI
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, serverTimestamp, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===== 설정 ===== */
-const VERSION = "v0.3";
-const SITE_TITLE = "가정상담위 회계 장부";
+const VERSION = "v0.5";
+const SITE_TITLE = "회계 장부";
 const DEFAULT_CATS = {
   in:  ["교회 예산", "회비", "후원금", "참가비", "이자", "기타 수입"],
   out: ["행사비", "강사비", "식비·다과", "인쇄·자료", "선물·경조사", "교통비", "기타 지출"]
 };
 const METHODS = ["계좌이체", "현금", "카드", "기타"];
+const GAS_URL = "YOUR_GAS_URL";   // 영수증 AI 읽기용 Apps Script 웹 앱 주소
+const aiOn = () => !GAS_URL.startsWith("YOUR");
 const firebaseConfig = {
   apiKey: "AIzaSyC0-DoZOQNDIA8K09p5MgzebtjXLmMC-bA",
   authDomain: "committe-budget.firebaseapp.com",
@@ -377,10 +391,10 @@ function drawBook(main, c, sumHTML) {
   rows.forEach(e => {
     const m = +e.date.slice(5, 7);
     if (m !== lastM) { body += `<div class="mhead">${m}월</div>`; lastM = m; }
-    body += `<div class="lrow ${amTreasurer() ? "click" : ""}" data-id="${e.id}">
+    body += `<div class="lrow click" data-id="${e.id}">
       <div class="d">${mdOf(e.date)}</div>
       <div class="tg"><span class="tag ${e.type}">${e.type === "in" ? "수입" : "지출"}</span></div>
-      <div class="desc"><div class="t">${esc(e.desc || e.category)}</div><div class="c">${esc(e.category)}${e.method ? " · " + esc(e.method) : ""}${e.memo ? " · " + esc(e.memo) : ""}</div></div>
+      <div class="desc"><div class="t">${esc(e.desc || e.category)}${e.hasReceipt ? `<span class="ic" title="영수증">🧾</span>` : ""}</div><div class="c">${esc(e.category)}${e.method ? " · " + esc(e.method) : ""}${e.memo ? " · " + esc(e.memo) : ""}</div></div>
       <div class="amt ${e.type}">${e.type === "in" ? "+" : "−"}${won(e.amount)}</div>
       <div class="bal">${won(e._bal)}</div></div>`;
   });
@@ -402,7 +416,7 @@ function drawBook(main, c, sumHTML) {
   $("fC").onchange = e => { S.fCat = e.target.value; draw(); };
   $("fQ").oninput = e => { S.search = e.target.value; clearTimeout(S._qt); S._qt = setTimeout(() => { draw(); const i = $("fQ"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
   $("csvB").onclick = () => exportCSV(rows);
-  if (amTreasurer()) main.querySelectorAll(".lrow.click").forEach(r => r.onclick = () => openEntry(S.entries.find(x => x.id === r.dataset.id)));
+  main.querySelectorAll(".lrow.click").forEach(r => r.onclick = () => { const x = S.entries.find(y => y.id === r.dataset.id); if (x) amTreasurer() ? openEntry(x) : openView(x); });
 }
 
 /* ----- 월별 요약 ----- */
@@ -500,12 +514,63 @@ async function drawMembers(main) {
   } catch (e) { const el = document.getElementById("mList"); if (el) el.innerHTML = `<div class="warn">${esc(errMsg(e))}</div>`; }
 }
 
+/* ===== 영수증 ===== */
+function loadImg(file) {
+  return new Promise((res, rej) => { const u = URL.createObjectURL(file), i = new Image(); i.onload = () => { res(i); setTimeout(() => URL.revokeObjectURL(u), 1000); }; i.onerror = () => rej(new Error("이미지를 열 수 없습니다.")); i.src = u; });
+}
+async function compressImage(file) {   // 긴 변 1400px JPEG, Firestore 문서 한도(1MB) 안으로
+  const img = await loadImg(file);
+  let side = 1400, q = 0.75, out = "";
+  for (let k = 0; k < 6; k++) {
+    const r = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * r); c.height = Math.round(img.naturalHeight * r);
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    out = c.toDataURL("image/jpeg", q);
+    if (out.length < 800000) return out;
+    q -= 0.1; side -= 200;
+  }
+  return out;
+}
+async function getReceipt(id) { try { const s = await getDoc(doc(db, "receipts", id)); return s.exists() ? s.data().data : null; } catch { return null; } }
+function showImage(src) { const v = document.createElement("div"); v.className = "imgview"; v.innerHTML = `<img src="${src}">`; v.onclick = () => v.remove(); document.body.appendChild(v); }
+async function readReceiptAI(dataUrl) {
+  const idToken = await auth.currentUser.getIdToken();
+  const r = await fetch(GAS_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({ idToken, image: dataUrl.split(",")[1], mediaType: "image/jpeg", cats: S.cats, methods: METHODS }) });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || "읽기 실패");
+  return j.data;
+}
+
+/* ===== 기록 보기 (열람 회원) ===== */
+function openView(e) {
+  const m = modal(`<h3>${esc(e.desc || e.category)}</h3>
+    <p><span class="tag ${e.type}">${e.type === "in" ? "수입" : "지출"}</span> <b style="color:var(--${e.type})">${won(e.amount)}원</b></p>
+    <div class="meta">${e.date} · ${esc(e.category)}${e.method ? " · " + esc(e.method) : ""}${e.memo ? "<br>" + esc(e.memo) : ""}<br>작성 ${esc(e.createdByName || "")}</div>
+    ${e.hasReceipt ? `<div class="rcpt"><div class="rc-msg"><span class="spin"></span>영수증 불러오는 중…</div></div>` : ""}
+    <div class="row end"><button class="btn" data-close>닫기</button></div>`);
+  if (e.hasReceipt) getReceipt(e.id).then(d => {
+    const box = m.querySelector(".rcpt"); if (!box) return;
+    box.innerHTML = d ? `<img src="${d}" style="width:100%;border-radius:8px;cursor:zoom-in">` : `<div class="rc-msg bad">영수증을 불러오지 못했습니다.</div>`;
+    const im = box.querySelector("img"); if (im) im.onclick = () => showImage(d);
+  });
+}
+
 /* ===== 기록 추가·수정 ===== */
 function openEntry(e) {
   const isNew = !e;
   e = e || { type: "out", date: S.year === thisYear ? today() : `${S.year}-01-01`, category: "", desc: "", amount: 0, method: METHODS[0], memo: "" };
   let type = e.type;
+  const rc = { data: null, changed: false };
   const m = modal(`<h3>${isNew ? "기록 추가" : "기록 수정"}</h3>
+    <div class="rcpt" id="rcBox">
+      <div id="rcEmpty" class="row wrap"><button class="btn" id="rcAdd">📷 영수증 첨부</button><span class="meta">사진 선택 · 끌어다 놓기 · 캡처 후 붙여넣기(⌘V)${aiOn() ? "<br>첨부하면 자동으로 읽어서 입력합니다" : ""}</span></div>
+      <div id="rcHas" class="rc-has hide"><img id="rcImg" alt="영수증"><div class="rc-side">
+        <div class="rc-msg" id="rcMsg"></div>
+        <div class="row wrap">${aiOn() ? `<button class="btn sm" id="rcAi">다시 읽기</button>` : ""}<button class="btn sm" id="rcChg">바꾸기</button><button class="btn sm" id="rcRm">빼기</button></div>
+      </div></div>
+      <input type="file" id="rcFile" accept="image/*" hidden>
+    </div>
     <div class="seg"><button data-ty="in" class="in">수입</button><button data-ty="out" class="out">지출</button></div>
     <div class="grid2"><label class="f">날짜<input type="date" id="eD" value="${e.date}"></label>
       <label class="f">금액(원)<input id="eA" inputmode="numeric" value="${e.amount ? won(e.amount) : ""}" placeholder="0"></label></div>
@@ -518,8 +583,8 @@ function openEntry(e) {
     <div class="row between">${isNew ? "<span></span>" : `<button class="btn danger" id="eDel">삭제</button>`}
       <div class="row"><button class="btn" data-close>취소</button><button class="btn primary" id="eSave">저장</button></div></div>`);
   const $ = s => m.querySelector(s);
-  const setType = t => {
-    type = t;
+  const setType = (t, cat) => {
+    type = t; if (cat !== undefined) e = { ...e, category: cat, type: t };
     m.querySelectorAll("[data-ty]").forEach(b => b.classList.toggle("on", b.dataset.ty === t));
     const list = [...S.cats[t]]; if (e.category && e.type === t && !list.includes(e.category)) list.push(e.category);
     $("#eC").innerHTML = list.map(k => `<option ${k === e.category ? "selected" : ""}>${esc(k)}</option>`).join("");
@@ -527,32 +592,91 @@ function openEntry(e) {
   m.querySelectorAll("[data-ty]").forEach(b => b.onclick = () => setType(b.dataset.ty));
   setType(type);
   $("#eA").oninput = ev => { const v = parseWon(ev.target.value); ev.target.value = v ? won(v) : ""; };
+
+  /* 영수증 */
+  const msg = (t, cls = "") => { const el = $("#rcMsg"); el.className = "rc-msg " + cls; el.innerHTML = t; };
+  const showRc = d => {
+    rc.data = d;
+    $("#rcEmpty").classList.toggle("hide", !!d); $("#rcHas").classList.toggle("hide", !d);
+    if (d) $("#rcImg").src = d;
+  };
+  const flash = el => { el.classList.remove("filled"); void el.offsetWidth; el.classList.add("filled"); };
+  const runAI = async () => {
+    if (!aiOn() || !rc.data) return;
+    msg(`<span class="spin"></span>영수증 읽는 중…`); const ab = $("#rcAi"); if (ab) ab.disabled = true;
+    try {
+      const d = await readReceiptAI(rc.data);
+      const t = d.type === "in" ? "in" : "out";
+      const cat = S.cats[t].includes(d.category) ? d.category : (S.cats[t].includes(e.category) ? e.category : S.cats[t][0]);
+      setType(t, cat); flash($("#eC"));
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d.date || "")) { $("#eD").value = d.date; flash($("#eD")); }
+      if (+d.amount > 0) { $("#eA").value = won(+d.amount); flash($("#eA")); }
+      const ds = d.desc || d.store; if (ds) { $("#eT").value = ds; flash($("#eT")); }
+      if (METHODS.includes(d.method)) { $("#eMth").value = d.method; flash($("#eMth")); }
+      msg("읽은 내용을 채웠습니다. 확인 후 저장하세요.", "ok");
+    } catch (er) { msg("자동 입력 실패: " + esc(er.message || er) + "<br>직접 입력해 주세요.", "bad"); }
+    if (ab) ab.disabled = false;
+  };
+  const takeFile = async f => {
+    if (!f || !f.type.startsWith("image/")) return toast("사진 파일만 첨부할 수 있습니다.");
+    msg(`<span class="spin"></span>사진 준비 중…`); $("#rcHas").classList.remove("hide"); $("#rcEmpty").classList.add("hide");
+    try { const d = await compressImage(f); rc.changed = true; showRc(d); msg(aiOn() ? "" : "첨부했습니다."); runAI(); }
+    catch (er) { showRc(rc.data); msg("사진을 열 수 없습니다.", "bad"); }
+  };
+  $("#rcAdd").onclick = $("#rcChg").onclick = () => $("#rcFile").click();
+  $("#rcFile").onchange = ev => { takeFile(ev.target.files[0]); ev.target.value = ""; };
+  $("#rcRm").onclick = () => { rc.changed = true; showRc(null); };
+  $("#rcImg").onclick = () => rc.data && showImage(rc.data);
+  const ai = $("#rcAi"); if (ai) ai.onclick = runAI;
+  const box = $("#rcBox");
+  box.ondragover = ev => { ev.preventDefault(); box.classList.add("drag"); };
+  box.ondragleave = () => box.classList.remove("drag");
+  box.ondrop = ev => { ev.preventDefault(); box.classList.remove("drag"); takeFile(ev.dataTransfer.files[0]); };
+  const onPaste = ev => {
+    if (!document.body.contains(m)) return document.removeEventListener("paste", onPaste);
+    const it = [...(ev.clipboardData?.items || [])].find(i => i.type.startsWith("image/"));
+    if (it) { ev.preventDefault(); takeFile(it.getAsFile()); }
+  };
+  document.addEventListener("paste", onPaste);
+  if (!isNew && e.hasReceipt) {
+    $("#rcHas").classList.remove("hide"); $("#rcEmpty").classList.add("hide"); msg(`<span class="spin"></span>영수증 불러오는 중…`);
+    getReceipt(e.id).then(d => { if (!rc.changed) { showRc(d); msg(d ? "" : "영수증을 불러오지 못했습니다.", d ? "" : "bad"); } });
+  }
+
   $("#eSave").onclick = async () => {
     const date = $("#eD").value, amount = parseWon($("#eA").value);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return $("#eErr").textContent = "날짜를 입력하세요.";
     if (amount <= 0) return $("#eErr").textContent = "금액을 입력하세요.";
-    const data = { type, date, year: +date.slice(0, 4), category: $("#eC").value, desc: $("#eT").value.trim(), amount, method: $("#eMth").value, memo: $("#eMemo").value.trim() };
+    const data = { type, date, year: +date.slice(0, 4), category: $("#eC").value, desc: $("#eT").value.trim(), amount, method: $("#eMth").value, memo: $("#eMemo").value.trim(),
+      hasReceipt: rc.changed ? !!rc.data : !!e.hasReceipt };
     $("#eSave").disabled = true;
     try {
-      if (isNew) await addDoc(collection(db, "ledger"), { ...data, createdBy: S.user.uid, createdByName: S.me.name, createdAt: serverTimestamp() });
-      else await updateDoc(doc(db, "ledger", e.id), { ...data, updatedBy: S.user.uid, updatedByName: S.me.name, updatedAt: serverTimestamp() });
-      m.remove();
+      const r = isNew ? doc(collection(db, "ledger")) : doc(db, "ledger", e.id);
+      if (rc.changed && rc.data) await setDoc(doc(db, "receipts", r.id), { data: rc.data, year: data.year, updatedBy: S.user.uid, updatedAt: serverTimestamp() });
+      if (rc.changed && !rc.data && !isNew && e.hasReceipt) await deleteDoc(doc(db, "receipts", r.id));
+      if (isNew) await setDoc(r, { ...data, createdBy: S.user.uid, createdByName: S.me.name, createdAt: serverTimestamp() });
+      else await updateDoc(r, { ...data, updatedBy: S.user.uid, updatedByName: S.me.name, updatedAt: serverTimestamp() });
+      document.removeEventListener("paste", onPaste); m.remove();
       toast(data.year !== S.year ? `${data.year}년 장부에 저장했습니다.` : "저장했습니다.");
     } catch (er) { $("#eSave").disabled = false; $("#eErr").textContent = errMsg(er); }
   };
   const del = $("#eDel");
   if (del) del.onclick = async () => {
     if (!await confirmBox(`${mdOf(e.date)} ${esc(e.desc || e.category)} <b>${won(e.amount)}원</b> 기록을 삭제할까요?<br><span class="muted small">삭제하면 되돌릴 수 없습니다.</span>`, "삭제", true)) return;
-    try { await deleteDoc(doc(db, "ledger", e.id)); m.remove(); toast("삭제했습니다."); } catch (er) { toast(errMsg(er), 4000); }
+    try {
+      await deleteDoc(doc(db, "ledger", e.id));
+      if (e.hasReceipt) deleteDoc(doc(db, "receipts", e.id)).catch(() => {});
+      document.removeEventListener("paste", onPaste); m.remove(); toast("삭제했습니다.");
+    } catch (er) { toast(errMsg(er), 4000); }
   };
 }
 
 /* ===== 엑셀(CSV) 내보내기 ===== */
 function exportCSV(rows) {
   const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = [["날짜", "구분", "계정", "내용", "수입", "지출", "잔액", "결제 방법", "비고", "작성자"].map(q).join(",")];
-  lines.push([`${S.year}-01-01`, "", "", "전년도 이월", "", "", S.carry, "", "", ""].map(q).join(","));
-  rows.forEach(e => lines.push([e.date, e.type === "in" ? "수입" : "지출", e.category, e.desc, e.type === "in" ? e.amount : "", e.type === "out" ? e.amount : "", e._bal, e.method, e.memo, e.createdByName].map(q).join(",")));
+  const lines = [["날짜", "구분", "계정", "내용", "수입", "지출", "잔액", "결제 방법", "비고", "작성자", "영수증"].map(q).join(",")];
+  lines.push([`${S.year}-01-01`, "", "", "전년도 이월", "", "", S.carry, "", "", "", ""].map(q).join(","));
+  rows.forEach(e => lines.push([e.date, e.type === "in" ? "수입" : "지출", e.category, e.desc, e.type === "in" ? e.amount : "", e.type === "out" ? e.amount : "", e._bal, e.method, e.memo, e.createdByName, e.hasReceipt ? "있음" : ""].map(q).join(",")));
   const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `회계장부_${S.year}.csv`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
